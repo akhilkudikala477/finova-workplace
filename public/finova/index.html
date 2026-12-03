@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Finova - Digital Banking (staging)</title>
+<style>
+:root{--p:#0f766e;--p2:#115e59;--bg:#f1f5f4;--card:#fff;--tx:#0f172a;--mu:#64748b;--er:#b91c1c;--ok:#15803d;--br:#e2e8f0}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:var(--p);color:#fff;padding:12px 16px;display:flex;align-items:center;justify-content:space-between}
+header b{font-size:18px;letter-spacing:.3px}.env{font-size:11px;background:#134e4a;padding:2px 8px;border-radius:99px;margin-left:8px}
+main{max-width:520px;margin:0 auto;padding:14px}
+.card{background:var(--card);border:1px solid var(--br);border-radius:14px;padding:16px;margin-bottom:12px}
+h2{margin:0 0 10px;font-size:18px}h3{margin:0 0 8px;font-size:14px;color:var(--mu);font-weight:600}
+input,select{width:100%;padding:11px 12px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;margin-bottom:10px;background:#fff}
+button{background:var(--p);color:#fff;border:0;border-radius:10px;padding:11px 16px;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:var(--p2)}button.sec{background:#e2e8f0;color:var(--tx)}button.sec:hover{background:#cbd5e1}button.link{background:none;color:var(--p);padding:4px}
+.err{color:var(--er);font-size:13px;margin:-2px 0 8px;min-height:16px}.okm{color:var(--ok);font-size:13px}
+.bal{font-size:32px;font-weight:700;margin:2px 0}.sub{color:var(--mu);font-size:13px}
+.tx{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--br)}.tx:last-child{border:0}
+.tx .a{font-weight:600}.debit{color:var(--er)}.credit{color:var(--ok)}.tx small{display:block;color:var(--mu)}
+.skel{height:14px;border-radius:6px;background:linear-gradient(90deg,#e2e8f0,#f1f5f9,#e2e8f0);background-size:200% 100%;animation:sh 1.2s infinite;margin:10px 0}
+@keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.upi{background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.nav{display:flex;gap:8px;margin-bottom:12px}.nav button{flex:1}.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;max-width:92%;z-index:9}
+.rcpt{border:2px dashed var(--p);border-radius:12px;padding:14px;margin-top:10px;background:#f0fdfa}
+/* build-dependent layout (B29): v1 uses a fixed-width action bar that overflows small screens */
+.v1 .actions{width:520px;display:flex;gap:8px}.v1 .actions button{flex:1}
+.hide{display:none}.sms{font-size:13px;border-bottom:1px solid var(--br);padding:8px 0}
+</style></head>
+<body>
+<header><div><b>Finova</b><span class="env" id="envb">staging</span></div><div><button class="link" style="color:#fff" id="smsBtn">SMS inbox</button><button class="link" style="color:#fff" id="outBtn">Logout</button></div></header>
+<main id="app"></main>
+<script>
+const API='/finova-api';let token=sessionStorage.getItem('ft')||'',user=null,layout='v2',health={};
+const $=s=>document.querySelector(s),app=$('#app');
+function toast(t){const d=document.createElement('div');d.className='toast';d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),3500)}
+async function call(method,path,body,auth=true){
+  const h={'Content-Type':'application/json'};if(auth&&token)h.Authorization='Bearer '+token;
+  let r;try{r=await fetch(API+path,{method,headers:h,body:body?JSON.stringify(body):undefined})}catch(e){return{success:false,error:{message:'Network error'},_status:0}}
+  const j=await r.json().catch(()=>({success:false,error:{message:'Bad response'}}));j._status=r.status;
+  if(j.error&&j.error.code==='TOKEN_EXPIRED'){token='';sessionStorage.removeItem('ft');show('login');toast('Session expired. Please login again.')}
+  return j}
+const errOf=j=>(j.error&&j.error.message)||'Something went wrong';
+async function boot(){const h=await call('GET','/health',null,false);health=h;layout=(h.ui&&h.ui.layout)||'v2';document.body.className=layout;if(h.build)$('#envb').textContent='staging · build '+h.build;
+  if(h.success===false&&h.error){app.innerHTML='<div class="card"><h2>Staging unavailable</h2><p>'+h.error.message+'</p></div>';return}
+  show(token?'dash':'login')}
+function show(v){({login:loginView,register:regView,dash:dashView,transfer:transferView,sms:smsView}[v]||loginView)()}
+function loginView(){app.innerHTML=`<div class="card"><h2>Welcome back</h2>
+<input id="m" placeholder="Mobile number" inputmode="numeric"><input id="p" type="password" placeholder="Password">
+<div class="err" id="e"></div><button id="go" style="width:100%">Login</button>
+<p style="text-align:center"><button class="link" id="reg">New to Finova? Register</button></p></div>`;
+  $('#reg').onclick=()=>show('register');
+  $('#go').onclick=async()=>{const j=await call('POST','/v1/login',{mobile:$('#m').value.trim(),password:$('#p').value},false);
+    if(j.token){token=j.token;sessionStorage.setItem('ft',token);user=j.user;show('dash')}else $('#e').textContent=errOf(j)}}
+function regView(){app.innerHTML=`<div class="card"><h2>Create your account</h2><div id="step1">
+<input id="m" placeholder="Mobile number" inputmode="numeric"><div class="err" id="e"></div><button id="otp" style="width:100%">Send OTP</button></div>
+<div id="step2" class="hide"><p class="sub">We sent a 6-digit OTP to your mobile. Use the SMS inbox on staging.</p>
+<input id="o" placeholder="6-digit OTP" inputmode="numeric" maxlength="6"><input id="pw" type="password" placeholder="Create password"><input id="pn" type="password" placeholder="Set 4-digit PIN" inputmode="numeric" maxlength="4">
+<div class="err" id="e2"></div><div class="row"><button class="sec" id="resend">Resend OTP</button><button id="done">Create account</button></div></div>
+<p style="text-align:center"><button class="link" id="back">Back to login</button></p></div>`;
+  $('#back').onclick=()=>show('login');
+  const send=async()=>{const j=await call('POST','/v1/register/otp',{mobile:$('#m').value.trim()},false);
+    if(j.success){$('#step1').classList.add('hide');$('#step2').classList.remove('hide');toast('OTP sent')}else{($('#e').textContent=errOf(j));if(!$('#step2').classList.contains('hide'))$('#e2').textContent=errOf(j)}};
+  $('#otp').onclick=send;$('#resend').onclick=send;
+  $('#done').onclick=async()=>{const j=await call('POST','/v1/register/verify',{mobile:$('#m').value.trim(),otp:$('#o').value.trim(),password:$('#pw').value,pin:$('#pn').value},false);
+    if(j.token){token=j.token;sessionStorage.setItem('ft',token);user=j.user;toast('Account created');show('dash')}else $('#e2').textContent=errOf(j)}}
+function inr(n){return '₹'+Number(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function nav(active){return `<div class="nav"><button class="${active==='dash'?'':'sec'}" id="n1">Home</button><button class="${active==='transfer'?'':'sec'}" id="n2">Send money</button></div>`}
+async function dashView(){
+  app.innerHTML=nav('dash')+`<div class="card"><h3>Account balance</h3><div class="skel" style="width:60%;height:30px"></div><div class="skel" style="width:40%"></div></div><div class="card"><h3>Recent transactions</h3><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
+  $('#n2').onclick=()=>show('transfer');
+  const t0=performance.now();const j=await call('GET','/v1/dashboard');
+  if(!j.success){app.innerHTML=nav('dash')+'<div class="card"><h2>Could not load</h2><p class="err">'+errOf(j)+'</p><button id="r">Retry</button></div>';$('#n2').onclick=()=>show('transfer');$('#n1').onclick=dashView;$('#r').onclick=dashView;return}
+  user=j.user;
+  const txs=(j.lastTransactions||[]).map(t=>`<div class="tx"><div><div>${t.counterpartyName}</div><small>${t.displayTime}${t.note?' · '+t.note:''}</small></div><div class="a ${t.direction==='DEBIT'?'debit':'credit'}">${t.direction==='DEBIT'?'-':'+'}${t.amountDisplay}</div></div>`).join('');
+  const upi=(j.pendingUpiRequests||[]).map(u=>`<div class="upi"><div><b>${u.from}</b> requests ${u.amountDisplay}<br><small>${u.note||''}</small></div><button data-id="${u.id}" class="pay">Pay</button></div>`).join('');
+  app.innerHTML=nav('dash')+`<div class="card"><h3>Hello, ${j.user.name}</h3><h3>Account balance</h3><div class="bal" id="bal">${j.balanceDisplay}</div><div class="sub">Available: ${j.availableDisplay}</div>
+  <div class="row" style="margin-top:10px"><button class="sec" id="sync">Sync now</button><span class="sub" style="align-self:center">Synced ${j.syncedAt}</span></div></div>
+  <div class="card"><h3>Pending UPI requests</h3>${upi||'<div class="sub">'+(j.emptyUpiText||'No pending requests')+'</div>'}</div>
+  <div class="card"><h3>Recent transactions</h3>${txs||'<div class="sub">'+j.emptyText+'</div>'}</div>`;
+  $('#n2').onclick=()=>show('transfer');$('#n1').onclick=dashView;$('#sync').onclick=dashView;
+  document.querySelectorAll('.pay').forEach(b=>b.onclick=async()=>{const pin=prompt('Enter your 4-digit PIN to pay');if(pin==null)return;const r=await call('POST','/v1/upi/pay/'+b.dataset.id,{pin});toast(r.success?'Paid':errOf(r));dashView()})}
+function transferView(){app.innerHTML=nav('transfer')+`<div class="card"><h2>Send money</h2>
+<input id="to" placeholder="Recipient mobile number" inputmode="numeric"><input id="amt" placeholder="Amount (₹)" inputmode="decimal"><input id="note" placeholder="Note (optional)">
+<input id="pin" type="password" placeholder="Enter PIN to confirm" inputmode="numeric" maxlength="4"><div class="err" id="e"></div>
+<div class="actions"><button class="sec" id="cancel">Cancel</button><button id="send">Send money</button></div><div id="rc"></div></div>`;
+  $('#n1').onclick=dashView;$('#cancel').onclick=dashView;
+  $('#send').onclick=async()=>{$('#e').textContent='';const j=await call('POST','/v1/transfer',{toMobile:$('#to').value.trim(),amount:$('#amt').value.trim()===''?'':$('#amt').value.trim(),note:$('#note').value,pin:$('#pin').value});
+    if(j.success){const r=j.receipt;$('#rc').innerHTML=`<div class="rcpt"><b class="okm">Transfer successful</b><div>To: ${r.counterpartyName} (${r.counterpartyMobile})</div><div>Amount: ${r.amountDisplay}</div><div>Time: ${r.displayTime}</div><div>Reference: ${r.reference}</div><div>Balance: ${r.balanceAfterDisplay}</div></div>`;toast('Money sent')}
+    else $('#e').textContent=errOf(j)}}
+async function smsView(){const r=await fetch(API+'/dev/sms').then(r=>r.json()).catch(()=>({messages:[]}));
+  app.innerHTML=`<div class="card"><h2>SMS inbox (staging)</h2><p class="sub">No real SMS on staging. OTPs appear here.</p>${(r.messages||[]).map(m=>`<div class="sms"><b>${m.mobile}</b> <span class="sub">${new Date(m.time).toLocaleTimeString()}</span><br>${m.text}</div>`).join('')||'<div class="sub">No messages yet</div>'}<button id="b" style="margin-top:10px">Back</button></div>`;$('#b').onclick=()=>show(token?'dash':'login')}
+$('#smsBtn').onclick=smsView;$('#outBtn').onclick=()=>{token='';sessionStorage.removeItem('ft');call('POST','/v1/logout');show('login')};
+boot();
+</script></body></html>

@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Finova Admin (staging)</title>
+<style>body{font:14px system-ui;margin:0;background:#f8fafc;color:#0f172a}header{background:#0f172a;color:#fff;padding:12px 16px}main{max-width:820px;margin:0 auto;padding:14px}
+.c{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:12px}table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:left}
+input{padding:7px;border:1px solid #cbd5e1;border-radius:6px;margin-right:6px}button{padding:7px 12px;border:0;border-radius:6px;background:#0f766e;color:#fff;cursor:pointer}.lk{color:#b91c1c;font-weight:600}</style></head>
+<body><header><b>Finova Admin</b> (staging only)</header><main>
+<div class="c"><b>Actions</b><br><br>
+<input id="m1" placeholder="mobile"><button onclick="act('unlock')">Unlock account</button><br><br>
+<input id="m2" placeholder="mobile"><input id="a2" placeholder="amount"><button onclick="act('credit')">Add money</button><br><br>
+<input id="m3" placeholder="mobile"><input id="n3" placeholder="count (max 500)"><button onclick="act('generate-txns')">Generate transactions</button><br><br>
+<input id="mins" placeholder="minutes" value="6"><button onclick="shift()">Time shift (+minutes)</button> <button onclick="reset()">Reset time shift</button> <span id="msg"></span></div>
+<div class="c"><b>Users</b><table id="t"></table></div></main>
+<script>
+const A='/finova-api';const $=s=>document.querySelector(s);
+async function load(){const j=await fetch(A+'/admin/users').then(r=>r.json()).catch(()=>({users:[]}));$('#t').innerHTML='<tr><th>Mobile</th><th>Name</th><th>Balance</th><th>Failed PINs</th><th>Locked</th></tr>'+(j.users||[]).map(u=>`<tr><td>${u.mobile}</td><td>${u.name}</td><td>${u.balance}</td><td>${u.failedPins}</td><td class="${u.locked?'lk':''}">${u.locked?'LOCKED':''}</td></tr>`).join('')}
+async function post(p,b){const r=await fetch(A+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});$('#msg').textContent=r.ok?'done':'failed';load()}
+function act(k){if(k==='unlock')post('/admin/unlock',{mobile:$('#m1').value});if(k==='credit')post('/admin/credit',{mobile:$('#m2').value,amount:$('#a2').value});if(k==='generate-txns')post('/admin/generate-txns',{mobile:$('#m3').value,count:$('#n3').value})}
+function shift(){post('/dev/time-shift',{minutes:$('#mins').value})}function reset(){post('/dev/time-reset',{})}
+load();</script></body></html>

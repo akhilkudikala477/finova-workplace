@@ -1,0 +1,24 @@
+<title>Finova Workplace</title>
+<link rel="stylesheet" href="style.css">
+
+<div id="shell">
+  <nav id="dock"></nav>
+  <div id="main">
+    <header id="top">
+      <div class="brand"><span class="logo">F</span><div><b>Finova Technologies</b><small id="who">Akhil Kudikala · QA Engineer</small></div></div>
+      <div class="clock">
+        <span id="clkDay"></span><b id="clkTime"></b>
+        <button id="clkPlay" title="Pause / play simulated time">❚❚</button>
+        <select id="clkSpeed" title="How fast simulated time runs"><option value="5">5× slow</option><option value="10">10× normal</option><option value="20">20× fast</option><option value="60">60× turbo</option></select>
+        <button id="clkNext" title="Jump to the next scheduled event">Next event ▸</button>
+        <button id="clkDayBtn" title="Start the next working day">Next day ⏭</button>
+      </div>
+      <div class="topr"><span id="envStat" class="pill"></span><button id="coachBtn" class="coachbtn">Coach</button></div>
+    </header>
+    <div id="stage"></div>
+  </div>
+</div>
+<div id="toasts"></div>
+<div id="overlay"></div>
+
+<script src="app.js"></script>
