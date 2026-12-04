@@ -28,7 +28,7 @@ function postMessage(ch, from, text, opts) {
 }
 function typing(ch, who) { hub.broadcast({ type: 'typing', ch, who }); }
 function botSay(ch, from, text, delay, opts) {
-  const d = delay == null ? 900 + text.length * 28 + rand(0, 1500) : delay;
+  const d = delay == null ? 700 + Math.min(text.length * 14, 4200) + rand(0, 900) : delay;
   typing(ch, from);
   return new Promise(res => setTimeout(() => res(postMessage(ch, from, text, opts)), d));
 }
@@ -90,6 +90,7 @@ async function compose(botId, text, ctx) {
     const out = await ai.ask(systemPrompt(botId, ctx.kind), [{ role: 'user', content: prompt }], ctx.kind === 'mail' ? 380 : 180);
     if (out) return out.replace(/^[A-Za-z .\"]+:\s*/, '');
   }
+  try { const b = require('./brain').reply(botId, text, { ch: ctx.ch || 'dm:' + botId, kind: ctx.kind }); if (b) return b; } catch (e) { console.error('brain', e.message); }
   const kb = sc.clarify(text, botId); if (kb) return kb;
   return lines.scripted(botId, text);
 }
@@ -98,7 +99,8 @@ function pickResponders(ch, text) {
   if (ch.startsWith('dm:')) return [ch.slice(3)];
   const named = people.PEOPLE.filter(p => !p.me && (t.includes('@' + p.handle) || t.includes('@' + p.id) || t.includes('@' + p.name.split(' ')[0].toLowerCase()) || t.includes('@' + p.name.split(' ')[1 > 0 ? 0 : 0].toLowerCase())));
   if (named.length) return [named[0].id];
-  const topic = lines.topic(text);
+  const own = require('./brain').ownerFor(text), topic = lines.topic(text);
+  if (own && (ch === 'finova-dev' || ch === 'finova-qa')) return [own];
   const by = { 'finova-qa': topic === 'status' || topic === 'review' || topic === 'release' ? 'meera' : 'ravi',
     'finova-dev': topic === 'env' || topic === 'build' ? 'sri' : topic === 'req' ? 'sneha' : /ui|screen|button|css|layout|format/i.test(text) ? 'ananya' : /mobile|android|flutter|ios/i.test(text) ? 'mohit' : topic === 'bug' ? 'rahul' : 'priya',
     standup: 'vikram', releases: 'sri', general: topic === 'greet' ? 'vikram' : 'pooja', random: Math.random() < .5 ? 'ravi' : 'pooja' };
@@ -115,13 +117,13 @@ async function onUserMessage(msg) {
       await botSay(msg.ch, id, 'Signed off for the day, will reply first thing tomorrow 🙏', 1500, { parent: msg.parent });
       s.queue = s.queue || []; s.queue.push({ day: s.clock.day + 1, min: 9 * 60 + 40, ch: msg.ch, bot: id, text: msg.text, parent: msg.parent }); store.save(); continue;
     }
-    const busy = { easy: 0, realistic: .08, hard: .25 }[s.settings.difficulty] || .08;
+    const busy = { easy: 0, realistic: .08, hard: .25 }[s.settings.difficulty]; const busyP = busy == null ? .08 : busy;
     let extra = 0;
-    if (st === 'meeting' || Math.random() < busy) {
+    if (st === 'meeting' || Math.random() < busyP) {
       await botSay(msg.ch, id, st === 'meeting' ? 'In a meeting, will check in 30 mins 🙏' : 'Give me 10 mins, in the middle of something.', 2500, { parent: msg.parent });
-      extra = rand(25000, 50000); await new Promise(r => setTimeout(r, extra));
+      extra = rand(10000, 18000); await new Promise(r => setTimeout(r, extra));
     }
-    const reply = await compose(id, msg.text, { kind: 'chat', transcript: transcript(msg.ch, 8) });
+    const reply = await compose(id, msg.text, { kind: 'chat', transcript: transcript(msg.ch, 8), ch: msg.ch });
     await botSay(msg.ch, id, reply, null, { parent: msg.parent });
   }
 }
@@ -131,7 +133,7 @@ async function onUserMail(mail) {
   const text = mail.subject + '\n' + mail.body, sc = require('./script');
   await new Promise(r => setTimeout(r, rand(12000, 30000)));
   let body = sc.mailSpecial(mail, to, S());
-  if (!body) body = await compose(to, text, { kind: 'mail' });
+  if (!body) body = await compose(to, text, { kind: 'mail', ch: 'mail:' + to });
   if (body.length < 140 && !/regards|thanks/i.test(body)) body = 'Hi Akhil,\n\n' + body + '\n\nThanks,\n' + people.byId(to).name.split(' ')[0];
   sendMail({ from: to, to: ['akhil'], subject: /^re:/i.test(mail.subject) ? mail.subject : 'Re: ' + mail.subject, body });
   toast('New mail from ' + people.byId(to).name, 'Re: ' + mail.subject, { app: 'mail' });
@@ -155,7 +157,7 @@ function tick() {
     c.minute = Math.min(19 * 60, c.minute + s.settings.speed / 60);
     if (c.minute >= 19 * 60) { c.running = false; toast('Day complete', 'Day ' + c.day + ' is over. Use "Next day" in the clock menu to continue.'); }
   }
-  runEvents();
+  runEvents(); try { require('./meetings').fireDue(s); } catch (e) { console.error('meetings', e.message); }
   if (Date.now() - lastBroadcast > 1000) { lastBroadcast = Date.now(); hub.broadcast({ type: 'clock', clock: clockPayload(), presence: Math.floor(c.minute) % 5 === 0 ? presenceMap() : undefined }); store.save(); }
 }
 function runEvents() {
@@ -166,13 +168,14 @@ function runEvents() {
   }
   if (s.queue && s.queue.length) {
     const due = s.queue.filter(q => q.day < c.day || (q.day === c.day && q.min <= c.minute));
-    if (due.length) { s.queue = s.queue.filter(q => !due.includes(q)); due.forEach(async q => { const r = await compose(q.bot, q.text, { kind: 'chat', transcript: transcript(q.ch, 6) }); botSay(q.ch, q.bot, 'Sorry for the delay, saw this now. ' + r, 1500, { parent: q.parent }); }); }
+    if (due.length) { s.queue = s.queue.filter(q => !due.includes(q)); due.forEach(async q => { const r = await compose(q.bot, q.text, { kind: 'chat', transcript: transcript(q.ch, 6), ch: q.ch }); botSay(q.ch, q.bot, 'Sorry for the delay, saw this now. ' + r, 1500, { parent: q.parent }); }); }
   }
   sc.banter(s);
 }
 function nextEventMinute() {
   const s = S(), sc = require('./script'), c = s.clock;
   const t = sc.EVENTS.filter(e => !s.fired[e.id] && e.day === c.day && e.min > Math.floor(c.minute)).map(e => e.min);
+  try { require('./meetings').nextMinute(s).forEach(x => t.push(x)); } catch (e) {}
   return t.length ? Math.min.apply(null, t) : 19 * 60;
 }
 function nextDay() {

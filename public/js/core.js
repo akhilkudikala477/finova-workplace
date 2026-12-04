@@ -85,7 +85,7 @@ A.welcome = function () {
   <p><b>Your first 10 minutes</b></p>
   <ol><li>Open <b>Mail</b>. Pooja sent your welcome mail. Read it and follow the Day 1 schedule.</li>
   <li>Open <b>People</b> (HR/IT) and complete the onboarding checklist.</li>
-  <li>When a meeting starts you will get a notification. Open <b>Calendar</b> and press <b>Join</b>. Ask questions, the team answers.</li>
+  <li>When a meeting starts you will get a notification. Open <b>Calendar</b> and press <b>Join</b>. You can also <b>Schedule meeting</b> yourself: pick teammates, day, time and agenda. Ask questions, the team answers.</li>
   <li>Test the <b>Finova Web</b> app, raise bugs in <b>Board</b>, write test cases in <b>Tests</b>.</li>
   <li>At the end of each day send an EOD status mail to Meera.</li></ol>
   <p class="mu">Time moves by itself (see the clock on top). Use <b>Next event</b> to skip waiting and <b>Next day</b> when a day is over. The <b>Coach</b> button gives hints and feedback. Working remotely? Read the <b>Remote Work Playbook</b> in Wiki.</p>

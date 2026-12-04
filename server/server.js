@@ -16,6 +16,7 @@ const coach = require('./coach');
 const script = require('./script');
 const ai = require('./ai');
 const wiki = require('./wiki');
+const meetings = require('./meetings');
 fin.init();
 
 const app = express();
@@ -166,10 +167,16 @@ api.post('/prs/:id/update', (req, res) => { const pr = S().prs.find(p => p.id ==
 api.post('/prs/:id/merge', (req, res) => { const pr = S().prs.find(p => p.id === Number(req.params.id)); if (!pr) return bad(res, 'not found', 404); if (pr.status !== 'Approved') return bad(res, 'Needs an approving review first'); pr.status = 'Merged'; store.save(); ok(res); });
 
 // ---------- calendar / meetings ----------
-api.get('/calendar', (req, res) => res.json({ events: script.calendar(S()), clock: world.clockPayload() }));
+api.get('/calendar', (req, res) => res.json({ events: script.calendar(S()).concat(meetings.entries(S())), clock: world.clockPayload() }));
+api.get('/meeting-types', (req, res) => res.json({ types: meetings.publicTypes(), people: people.PEOPLE.filter(p => !p.me).map(p => ({ id: p.id, name: p.name, role: p.role })), clock: world.clockPayload() }));
+api.post('/calendar/schedule', (req, res) => { const r = meetings.schedule(S(), req.body); if (r.error) return bad(res, r.error); hub.broadcast({ type: 'calendar' }); ok(res, { meeting: r.um }); });
+api.post('/calendar/cancel', (req, res) => { if (!meetings.cancel(S(), (req.body || {}).id)) return bad(res, 'not found'); hub.broadcast({ type: 'calendar' }); ok(res); });
 api.post('/rsvp', (req, res) => { S().rsvp[req.body.id] = req.body.status; store.save(); ok(res); });
 api.get('/meeting', (req, res) => res.json({ live: script.snapshot() }));
-api.post('/meeting/start', (req, res) => { const e = script.EVENTS.find(x => x.id === req.body.eventId); const mid = e ? e.mid : req.body.mid; if (!mid) return bad(res, 'unknown meeting'); ok(res, { live: script.startMeeting(mid) }); });
+api.post('/meeting/start', (req, res) => {
+  const um = meetings.find(S(), req.body.eventId); if (um) { if (um.day !== S().clock.day) return bad(res, 'This meeting is on Day ' + um.day + '.'); um.attended = true; return ok(res, { live: script.startMeeting('custom', { um }) }); }
+  const e = script.EVENTS.find(x => x.id === req.body.eventId); const mid = e ? e.mid : req.body.mid; if (!mid) return bad(res, 'unknown meeting'); ok(res, { live: script.startMeeting(mid) });
+});
 api.post('/call/start', (req, res) => { const r = script.startCall((req.body || {}).with || (req.body || {}).id); if (r.error) return bad(res, r.error); ok(res, { live: r.live }); });
 api.post('/meeting/say', (req, res) => { script.userSay(String(req.body.text || '').slice(0, 1500)); ok(res); });
 api.post('/meeting/end', (req, res) => { script.endMeeting(); ok(res); });

@@ -116,6 +116,82 @@ Exit criteria: no open Critical/High bugs, all P0 stories verified.` },
 - Pull requests need one review. Include what you tested.
 - Never put real data or credentials in test scripts.` },
 
+
+{ id:'ceremonies', title:'How real teams run Scrum (ceremonies and timeboxes)', body:`# How real teams run Scrum
+Most product teams work in sprints (1 to 4 weeks, ours is 2). These are the standard meetings and their usual timeboxes for a 2 week sprint:
+| Meeting | Purpose | Timebox | Output |
+|---|---|---|---|
+| Sprint planning | Decide what to deliver and how | about 2 hours | Sprint backlog |
+| Daily standup | Share progress, surface blockers | 15 minutes or less, every morning | Aligned team, blockers visible |
+| Backlog refinement | Clarify and estimate upcoming stories | about 1 hour per week | Stories that are Ready |
+| Sprint review (demo) | Show Done work to stakeholders, collect feedback | about 90 minutes | Feedback, backlog changes |
+| Retrospective | Improve how the team works | about 90 minutes | 2 or 3 actions with owners |
+
+## Where QA fits
+- Refinement: ask the "what if" questions (limits, failures, security) before code exists.
+- Planning: give a test-effort estimate, not just dev estimates. Testing is part of Done.
+- Standup: say what you tested, what you will test and what blocks you. It is not a status report for managers.
+- Review: share quality status with numbers (cases run, bugs by severity, risks).
+- Retro: bring facts (late builds, bugs without logs) and suggest one fix.
+
+## Definition of Ready (story can enter a sprint)
+Clear acceptance criteria, estimated, dependencies known, test data available, designs attached if needed.
+## Definition of Done (story can be called finished)
+Code reviewed and merged, unit tests pass, tested by QA against every acceptance criterion, no open Critical or High bugs on the story, deployed to staging, documentation updated.
+
+Use **Calendar > Schedule meeting** to run any of these yourself.
+Sources: Atlassian "A guide to agile ceremonies and scrum meetings" (atlassian.com/agile/scrum/ceremonies).` },
+
+{ id:'triage', title:'Bug triage, severity, priority and SLAs', body:`# Bug triage
+A triage meeting decides, for every open defect: fix now, defer (with conditions), mitigate, or hotfix. It is owned by the QA lead or release manager.
+## Who attends and why
+- QA: confirms reproduction and severity. Dev: root cause and fix effort. Product Owner: business impact. DevOps: deployment and rollback impact. Security joins for data exposure.
+## What every bug needs
+ID, title, environment and build, exact steps, expected vs actual, severity, customer impact, reproducibility, logs or screenshots.
+## Severity vs priority
+Severity is technical impact. Priority is business urgency. A typo on the login page is Low severity but may be a High priority.
+## Example SLAs (teams set their own)
+| Priority | Acknowledge | Fix |
+|---|---|---|
+| P0 / Critical | 15-30 minutes | hotfix within about 4 hours |
+| P1 / High | 1 hour | 24-72 hours |
+| P2 / Medium | next triage | next release or patch |
+| P3 / Low | backlog | when scheduled |
+## A 45 minute triage agenda
+1. Scoreboard of open defects, new P0/P1, SLA misses (5 min)
+2. Review the top 3-5 risks with repro and fix estimate (15 min)
+3. Decide fix, defer, mitigate or hotfix, assign owner and date (10 min)
+4. Dependencies, rollback, monitoring (10 min)
+5. Confirm tracker updates, verification owners, next check-in (5 min)
+Outputs: updated status and owner on each bug, a decision record, a readiness count by severity.
+Source: published bug triage and go/no-go decision framework (dev.to, beefedai).` },
+
+{ id:'gonogo', title:'Release go / no-go and readiness checklist', body:`# Go / No-Go
+Release gates commonly used:
+- **Feature complete (about T-7 days):** no open P0 bugs, P1s have a mitigation plan and an owner, monitoring defined.
+- **Release candidate (about T-3 days):** no unresolved P0, P1 fixed and verified, remaining P2s have a deferral or rollback note.
+- **Final decision (hours before deploy):** zero blockers, sign-off from release manager, QA lead, product owner, DevOps and security.
+Rule of thumb: any defect that blocks money movement or exposes data is a No-Go unless a tested mitigation exists and the product owner accepts the residual risk.
+## Readiness checklist
+- Every open defect has severity, impact, steps and evidence
+- Top 5 risks have owners and ETAs
+- Rollback plan confirmed for the release candidate
+- Monitoring dashboards and alert targets defined
+- Stakeholders told the decision, with an action plan if it is No-Go
+## QA's job in the meeting
+Give a clear recommendation with numbers: open bugs by severity, test cases passed and failed, what is not tested yet, and the risks. Do not say "it looks fine".
+Finova: code freeze 11 Dec, launch 15 Dec.` },
+
+{ id:'postmortem', title:'Incidents and blameless post-mortems', body:`# Incident handling
+1. Detect and acknowledge (alerts, a tester or a customer reports it).
+2. Communicate in the incident channel with a short status every 30 minutes.
+3. Mitigate first (restart, rollback), investigate after.
+4. Write a post-mortem within a few days.
+## Blameless post-mortem outline
+Timeline, impact, root cause, what went well, what went badly, action items with owner and date. Fix the system, not the person.
+## QA's part
+Report with time, environment and error text. Afterwards add a regression test and a monitoring check so it is caught earlier next time.` },
+
 { id:'remote', title:'Remote Work Playbook (how to show your work)', body:`# Remote Work Playbook
 Working remotely means your work is only visible if you make it visible.
 ## Daily rhythm

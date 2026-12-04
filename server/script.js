@@ -172,6 +172,7 @@ function buildMeeting(mid, s, opts) {
   const d = s.clock.day, prog = coach().progress(s), bugs = jira().userBugs(s);
   const M = {
     call: () => callScript(opts, s),
+    custom: () => require('./meetings').scriptFor(opts.um, s),
     standup: () => {
       const up = { rahul: ['Working on OTP and transfer limits for 101 and 103. No blockers.', 'Fixing review comments on transfer. Waiting for Priya on the limits logic.', 'Bug fixes from QA, then the PIN lock work.'], karthik: ['UPI collect API, the sandbox contract is still changing, a bit blocked.', 'Swagger examples and the dashboard query, almost done.', 'Fixing a few small bugs. Sorry, slow yesterday!'], ananya: ['Dashboard skeleton and formatting. No blockers.', 'Responsive fixes for the transfer screen.', 'Polishing the empty states.'], priya: ['Code reviews and rate limiting for auth endpoints.', 'Performance look at the dashboard query.', 'Security hardening, will pick up QA bugs after.'], sri: ['Setting up test-finova-01. Builds go out from develop after the nightly.', 'Jenkins is stable. Next build planned today.', 'Working on the environment. Staging stays up unless I say otherwise.'], mohit: ['Flutter screens for dashboard. Will sync with API changes.', 'Biometric spike on hold, the UPI intent is first.', 'Mobile build is ready for the next API build.'], ravi: ['Regression pack for onboarding, helping Akhil with data.', 'Updating regression cases for the new build.', 'Exploratory on transfer, nothing blocking.'] };
       const pickU = k => up[k][(d + k.length) % up[k].length];
@@ -260,7 +261,7 @@ function buildMeeting(mid, s, opts) {
         { who: 'vikram', text: 'QA owns the recommendation. Akhil, Go or No-Go, and why? After you speak, choose your recommendation with the buttons.' }, { pause: 1 }, { decision: 1 }] };
     }
   };
-  const m = M[mid](); m.id = mid; m.with = (opts && opts.with) || WITH[mid] || ['meera']; return m;
+  const m = M[mid](); m.id = mid; m.with = (opts && opts.with) || m.with || WITH[mid] || ['meera']; return m;
 }
 
 let chain = Promise.resolve(), runId = 0;
@@ -311,7 +312,9 @@ function userSay(text) {
     const low = text.toLowerCase(), addressed = l.with.find(id => nameTokens(id).some(t => new RegExp('\\b' + t + '\\b').test(low)));
     if (addressed) who = addressed; if (l.kind === 'call' && l.with.length === 1) who = l.with[0];
     if (WORK_RE.test(text)) { const asked = l.kind === 'call' && l.with.length > 1 && /\b(everyone|all of you|each)\b/i.test(text) ? l.with : [who]; for (const w of asked) for (const part of workBrief(w)) { if (!(await speak(me, w, part))) return; await sleep(250); } return; }
-    const reply = await world.compose(who, text, { kind: 'chat', transcript: l.transcript.slice(-8).map(x => P(x.who) + ': ' + x.text).join('\n') });
+    // in meetings the person who owns the topic answers if they are in the room
+    try { const own = require('./brain').ownerFor(text); if (own && l.with.includes(own) && !addressed && l.kind !== 'call') who = own; } catch (e) {}
+    const reply = await world.compose(who, text, { kind: 'chat', ch: 'meet:' + l.id + ':' + who, transcript: l.transcript.slice(-8).map(x => P(x.who) + ': ' + x.text).join('\n') });
     await speak(me, who, reply);
   });
 }

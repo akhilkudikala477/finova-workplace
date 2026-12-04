@@ -1738,6 +1738,757 @@ window.__FIN={"index":"<!doctype html>\n<html lang=\"en\"><head><meta charset=\"
     }
   });
 
+  // ../finova-workplace/server/meetings.js
+  var require_meetings = __commonJS({
+    "../finova-workplace/server/meetings.js"(exports, module) {
+      var store = require_store();
+      var hub = require_hub();
+      var people = require_people();
+      var world = () => require_world();
+      var script = () => require_script();
+      var jira = () => require_jira();
+      var P = (id) => (people.byId(id) || { name: id }).name;
+      var F = (id) => P(id).split(" ")[0].replace('"', "").replace("Dr.", "Dr. Menon");
+      var hash = (s) => {
+        let h = 0;
+        for (const c of String(s)) h = h * 31 + c.charCodeAt(0) >>> 0;
+        return h;
+      };
+      var CAT = { vikram: "sm", meera: "qa", ravi: "qa", sneha: "ba", arjun: "po", rajesh: "arch", priya: "dev", rahul: "dev", karthik: "dev", ananya: "fe", mohit: "mob", fatima: "des", sri: "ops", pooja: "hr", it: "it" };
+      var cat = (id) => CAT[id] || "dev";
+      var TYPES = {
+        standup: { label: "Daily standup", dur: 15, with: ["vikram", "rahul", "priya", "ananya", "ravi", "meera"], agenda: ["What I finished yesterday", "What I will do today", "Blockers"], tip: "15 minutes or less, same time every day. Not a detailed status meeting." },
+        planning: { label: "Sprint planning", dur: 120, with: ["vikram", "arjun", "sneha", "priya", "rahul", "ananya", "meera"], agenda: ["Sprint goal", "Review top backlog items", "Estimate (story points)", "Commit the sprint backlog", "QA capacity and test effort"], tip: "About 1 hour per sprint week (2 hours for a 2 week sprint). Output: the sprint backlog." },
+        refine: { label: "Backlog refinement", dur: 60, with: ["sneha", "arjun", "priya", "meera", "vikram"], agenda: ["Walk through the next stories", "Clarify acceptance criteria", "Edge cases and testability (QA questions)", "Estimate", "Definition of Ready check"], tip: 'QA joins early to ask the "what if" questions before code is written.' },
+        review: { label: "Sprint review / demo", dur: 90, with: ["arjun", "vikram", "priya", "rahul", "ananya", "meera", "sneha"], agenda: ["Demo of Done work", "Test results and quality status", "Stakeholder feedback", "Backlog changes"], tip: "About 45 minutes per sprint week. Only work that meets the Definition of Done is demoed." },
+        retro: { label: "Retrospective", dur: 90, with: ["vikram", "meera", "ravi", "priya", "rahul", "ananya"], agenda: ["What went well", "What to improve", "Actions with owners"], tip: "Blameless. End with 2 or 3 concrete actions, not a long wish list." },
+        triage: { label: "Bug triage", dur: 45, with: ["meera", "priya", "rahul", "arjun", "vikram"], agenda: ["Scoreboard of open defects", "Review the top risks (repro + fix estimate)", "Decide: fix, defer, mitigate or hotfix", "Rollback and dependencies", "Confirm owners and next check-in"], tip: "QA confirms repro and severity, dev gives root cause and effort, the PO judges business impact." },
+        gonogo: { label: "Release go / no-go", dur: 45, with: ["arjun", "meera", "priya", "sri", "rajesh", "vikram"], agenda: ["QA quality status and open risks", "Dev and DevOps readiness (rollback, monitoring)", "Sign-offs", "Decision and communication"], tip: "Any unresolved Critical bug is a No-Go unless there is a tested mitigation the PO accepts." },
+        amigos: { label: "Requirement clarification (three amigos)", dur: 30, with: ["sneha", "priya"], agenda: ["Story walkthrough", "Unclear acceptance criteria", "Test scenarios and data", "Decisions recorded on the story"], tip: "BA + dev + QA. Write every decision on the story afterwards." },
+        testplan: { label: "Test plan / strategy review", dur: 45, with: ["meera", "ravi", "sneha", "priya"], agenda: ["Scope and risks", "Test approach", "Environments and test data", "Entry and exit criteria", "Schedule"], tip: "Bring the plan in writing and share it before the meeting." },
+        oneone: { label: "1:1 with my lead", dur: 30, with: ["meera"], agenda: ["Progress and blockers", "Feedback", "Learning and growth", "Plan for next week"], tip: "Your meeting. Bring topics and ask for feedback." },
+        postmortem: { label: "Incident post-mortem", dur: 45, with: ["sri", "priya", "rahul", "vikram", "meera"], agenda: ["Timeline", "Impact", "Root cause (blameless)", "What went well and badly", "Action items with owners"], tip: "Blameless: fix the system, not the person." },
+        custom: { label: "Custom meeting", dur: 30, with: [], agenda: [], tip: "Pick people, write an agenda. No agenda, no meeting." }
+      };
+      var publicTypes = () => Object.keys(TYPES).map((k) => Object.assign({ id: k }, TYPES[k]));
+      var fmt = (m) => world().fmtMin(m);
+      function overlaps(a, b) {
+        return a.day === b.day && a.min < b.min + b.dur && b.min < a.min + a.dur;
+      }
+      function busyWith(s, id, um) {
+        const sc = script().calendar(s).filter((e) => e.with.includes(id) && overlaps(um, e));
+        if (sc.length) return sc[0];
+        return (s.userMeetings || []).find((o) => o.id !== um.id && !o.cancelled && o.with.includes(id) && overlaps(um, o)) || null;
+      }
+      function rsvpFor(s, id, um) {
+        const c = cat(id), ag = um.agenda.length, end = um.min + um.dur, h = hash(id + um.id);
+        const clash = busyWith(s, id, um);
+        if (end > 18 * 60 + 30) return { st: "no", text: "I log off at 6:30. Can we do this earlier?" };
+        if (clash) return { st: "no", text: 'I have "' + clash.title + '" at that time. Could we move to ' + fmt(clash.min + clash.dur) + " or later?" };
+        if (!ag && (id === "meera" || id === "rajesh" || id === "sneha")) return { st: "no", text: "There is no agenda in the invite. Please add one and re-send, I do not attend meetings without an agenda." };
+        if (um.min >= 13 * 60 && um.min < 14 * 60 && ["priya", "arjun", "ananya", "fatima"].includes(id)) return { st: "no", text: "That is my lunch hour. Can we do 2 PM or later?" };
+        if (id === "arjun" && um.dur > 45) return { st: "maybe", text: "I can give you only 30 minutes. Keep my topics at the start, I may drop off after that." };
+        if (id === "mohit" && h % 3 === 0) return { st: "maybe", text: "Tentative, I am in the middle of a release for the app. Will try." };
+        const yes = { meera: "Accepted. Come prepared with numbers.", ravi: "Accepted \u{1F44D}", sneha: "Accepted. I will bring the latest acceptance criteria.", arjun: "Accepted.", vikram: "Accepted, thanks for the invite.", rajesh: "Accepted. Please share any pre-reads in advance.", priya: "Accepted. Send the topics in advance if you want technical depth.", rahul: "Accepted!", karthik: "Accepted! \u{1F60A} I will be there.", ananya: "Accepted, thank you!", mohit: "Ok.", fatima: "Accepted, thanks!", sri: "Accepted.", pooja: "Accepted! \u{1F60A}", it: "Accepted." };
+        return { st: "yes", text: yes[id] || "Accepted." };
+      }
+      function schedule(s, b) {
+        b = b || {};
+        const c = s.clock, T = TYPES[b.type] || TYPES.custom;
+        const title = String(b.title || T.label).trim().slice(0, 80);
+        if (!title) return { error: "Give the meeting a title." };
+        const with_ = [...new Set((b.with || []).filter((id) => people.byId(id) && id !== "akhil"))].slice(0, 12);
+        if (!with_.length) return { error: "Pick at least one teammate to invite." };
+        const day = Math.floor(Number(b.day) || c.day), min = Math.floor(Number(b.min)), dur = Math.max(10, Math.min(180, Math.floor(Number(b.dur) || T.dur)));
+        if (day < c.day) return { error: "That day is already over." };
+        if (!(min >= 9 * 60 + 20 && min <= 18 * 60)) return { error: "Pick a start time between 9:20 AM and 6:00 PM (working hours)." };
+        if (day === c.day && min <= Math.floor(c.minute)) return { error: "That time has already passed today. Pick a later time (now is " + fmt(c.minute) + ")." };
+        const agenda = (Array.isArray(b.agenda) ? b.agenda : String(b.agenda || "").split("\n")).map((x) => String(x).replace(/^[-•\d.)\s]+/, "").trim()).filter(Boolean).slice(0, 10);
+        s.userMeetings = s.userMeetings || [];
+        s.nextUM = s.nextUM || 1;
+        const um = { id: "um" + s.nextUM++, title, type: TYPES[b.type] ? b.type : "custom", day, min, dur, with: with_, agenda, rsvps: {}, createdSim: world().simNow(), cancelled: false, started: false, attended: false, nudged: false, reminded: false };
+        s.userMeetings.push(um);
+        world().sendMail({ from: "akhil", to: with_, cc: [], subject: "Invitation: " + title + " (Day " + day + ", " + fmt(min) + "-" + fmt(min + dur) + ")", body: 'Hi all,\n\nI would like to set up "' + title + '" on Day ' + day + " from " + fmt(min) + " to " + fmt(min + dur) + ".\n\nAgenda:\n" + (agenda.length ? agenda.map((a, i) => i + 1 + ". " + a).join("\n") : "(none yet)") + "\n\nPlease accept or decline.\n\nThanks,\nAkhil" });
+        with_.forEach((id, i) => {
+          const r = rsvpFor(s, id, um);
+          setTimeout(() => {
+            if (um.cancelled) return;
+            um.rsvps[id] = { st: r.st, text: r.text };
+            store.save();
+            const verb = r.st === "yes" ? "accepted" : r.st === "maybe" ? "tentatively accepted" : "declined";
+            world().botSay("dm:" + id, id, r.st === "yes" ? r.text : r.text, 1200);
+            world().toast(F(id) + " " + verb, '"' + title + '"' + (r.st === "yes" ? "" : ": " + r.text.slice(0, 70)), { app: "calendar" });
+            hub.broadcast({ type: "calendar" });
+          }, 3500 + i * 2500 + hash(id) % 3e3);
+        });
+        store.save();
+        return { um };
+      }
+      function cancel(s, id) {
+        const um = (s.userMeetings || []).find((m) => m.id === id);
+        if (!um) return false;
+        um.cancelled = true;
+        um.with.forEach((p, i) => setTimeout(() => world().botSay("dm:" + p, p, ["Noted, removed from my calendar.", "Ok, cancelled then.", "No problem."][i % 3], 1500), 2e3 + i * 1500));
+        store.save();
+        return true;
+      }
+      var attendees = (um) => um.with.filter((id) => !um.rsvps[id] || um.rsvps[id].st !== "no");
+      function find(s, id) {
+        return (s.userMeetings || []).find((m) => m.id === id && !m.cancelled) || null;
+      }
+      function entries(s) {
+        const c = s.clock;
+        return (s.userMeetings || []).filter((m) => !m.cancelled).map((m) => ({
+          id: m.id,
+          mid: "custom",
+          title: m.title,
+          day: m.day,
+          min: m.min,
+          dur: m.dur,
+          with: m.with,
+          invited: !!(s.invites && s.invites[m.id]),
+          attended: m.attended,
+          user: true,
+          type: m.type,
+          agenda: m.agenda,
+          rsvps: m.rsvps,
+          rsvp: "yes",
+          status: m.attended ? "attended" : m.day < c.day || m.day === c.day && m.min + m.dur < c.minute ? "missed" : s.invites && s.invites[m.id] ? "live" : "upcoming"
+        }));
+      }
+      function nextMinute(s) {
+        const c = s.clock;
+        return (s.userMeetings || []).filter((m) => !m.cancelled && !m.started && m.day === c.day && m.min > Math.floor(c.minute)).map((m) => m.min);
+      }
+      function fireDue(s) {
+        const c = s.clock, now = Math.floor(c.minute);
+        (s.userMeetings || []).forEach((m) => {
+          if (m.cancelled) return;
+          const w = world(), att = attendees(m);
+          if (m.day === c.day && !m.reminded && now >= m.min - 5 && now < m.min) {
+            m.reminded = true;
+            w.toast("Reminder: " + m.title, "Starts at " + fmt(m.min) + ". Open Calendar when it starts.", { app: "calendar" });
+          }
+          if ((m.day < c.day || m.day === c.day && now >= m.min) && !m.started) {
+            m.started = true;
+            s.invites = s.invites || {};
+            if (m.day === c.day && now < m.min + m.dur) {
+              s.invites[m.id] = 1;
+              w.toast("Meeting starting: " + m.title, "Open Calendar and click Join. " + att.length + " of " + m.with.length + " invitees accepted.", { app: "calendar" });
+            }
+          }
+          if (m.started && !m.attended && !m.nudged && m.day === c.day && now >= m.min + 8 && now < m.min + m.dur && att.length) {
+            m.nudged = true;
+            w.botSay("dm:" + att[0], att[0], 'Akhil, we are all waiting in "' + m.title + '". Are you joining?', 1500);
+            w.toast("They are waiting for you", F(att[0]) + ' pinged you about "' + m.title + '".', { app: "calendar" });
+          }
+        });
+      }
+      var L = {
+        standup: { dev: "Yesterday I worked on the OTP and transfer services. Today I am on bug fixes from QA. No blockers.", fe: "Yesterday I finished the empty states on the dashboard. Today I am on number formatting. No blockers.", qa: "Yesterday I ran regression on the latest build. Today I verify the new fixes. No blockers.", ops: "Pipelines are green. Today I am setting up the seeded test environment.", sm: "Reminder: if something is blocked, say it now, not at 4 PM.", _: "Nothing blocking from my side." },
+        planning: { sm: "We have two weeks. Let us agree the sprint goal first: a testable registration, dashboard and transfer.", po: "Priority order is 101, 102, 103. UPI 104 is a stretch. The launch date does not move.", ba: "Acceptance criteria are ready for 101 to 103. 104 still depends on the NPCI contract.", dev: "I would size the transfer story at 8 points because of limits, PIN and atomic debit. Please keep QA time in the estimate.", fe: "The UI stories are 3 and 5 points. Design is final, so there is low risk.", qa: "QA needs about two days per story for test cases and execution. Please do not squeeze testing into the last day.", arch: "Anything touching the API contract needs my review before it is committed.", ops: "I can have the seeded environment ready by day three if you want it in this sprint.", _: "Fine with me. I will commit to what the team agrees." },
+        refine: { ba: "Next story: money transfer. Acceptance criteria list min, max, daily cap, PIN and note length.", po: "Business value is high. This is the core flow customers care about.", dev: "Technically fine. Open point: is the daily cap per calendar day in IST?", qa: "Testability check: I need the exact error messages and a way to move the staging clock for the cap and expiry tests.", sm: "Is it ready? Let us check the Definition of Ready: clear AC, estimate, test data available.", _: "No objection, ready from my side." },
+        review: { po: "We will demo only what meets the Definition of Done, meaning developed, tested and merged.", dev: "Demo: registration with OTP, the dashboard and a transfer with a receipt. All on the latest build.", fe: "The UI matches the design now, including the Indian number format.", qa: "Quality status: test cases executed, open bugs by severity, and the risks I still see. I will share the numbers.", sm: "Please keep feedback in the sprint review for the backlog, not for arguments.", ba: "I will turn the feedback into stories and acceptance criteria today.", _: "Good progress this sprint." },
+        retro: { sm: "Rules: blameless, specific, and we leave with two or three actions with owners.", qa: "Went well: early API testing found issues before the UI. To improve: builds arrive late in the day, which squeezes testing.", dev: "Went well: faster reviews. To improve: bug reports without logs cost us time.", fe: "To improve: design changes close to the freeze.", ops: "Went well: pipelines are stable. To improve: environment data resets.", _: "I agree with the points so far." },
+        gonogo: { po: "I need a clear Go or No-Go. Investors are watching, but I will not ship a Critical bug.", dev: "All planned fixes are merged. Rollback is the previous build, tested yesterday.", ops: "Monitoring and alerts are defined. Rollback takes about 10 minutes.", arch: "Security review is complete for auth and tokens. No open findings.", sm: "Remember the gates: no open Critical, High bugs have a verified fix or an accepted mitigation.", qa: "QA will give the official recommendation after Akhil shares the numbers.", _: "No objection from my side." },
+        amigos: { ba: "Let us go through the acceptance criteria and find the gaps before this reaches code.", dev: "My concern: the error handling for failures. What must the user see, and must nothing be debited?", qa: "I will write the test scenarios from this discussion, including negative and boundary cases.", _: "Understood." },
+        testplan: { qa: "A plan needs scope, approach, environments, data, entry and exit criteria, risks and a schedule.", ba: "Cross-check that every acceptance criterion maps to at least one test.", dev: "Tell me early which areas you want unit tests for, so the effort is not duplicated.", _: "Looks reasonable." },
+        oneone: { qa: "Tell me where you are blocked and what you would like feedback on. I will be direct.", _: "Go ahead." },
+        postmortem: { ops: "Timeline: the node crashed, alerts fired, I restarted it. The cause was a connection pool limit.", dev: "Impact: staging returned 503 for about an hour. No data was lost.", sm: "Blameless: we are fixing the system, not blaming people. What would have caught this earlier?", qa: "Detection: we saw it from the 503s in tests, not from monitoring. We need an alert.", _: "Agreed with the timeline." },
+        triage: {},
+        custom: {}
+      };
+      var ACTIONS = {
+        standup: "Thanks all. Blockers go to Vikram right away.",
+        planning: "Action: Vikram updates the board with the committed stories, Akhil writes test cases for 101 to 103.",
+        refine: "Action: Sneha updates the story with the decisions, Akhil updates test scenarios.",
+        review: "Action: Sneha converts feedback into stories, Akhil shares the final test summary.",
+        retro: "Actions: ask Sri for earlier builds, add logs to every bug, freeze design changes before code freeze.",
+        gonogo: "",
+        amigos: "Action: Sneha records every decision on the story, Akhil drafts the test cases.",
+        testplan: "Action: Akhil updates the test plan with the feedback and shares it for approval.",
+        oneone: "Action: both of us follow up next week.",
+        postmortem: "Actions: Sri adds a pool alert, Priya reviews limits, Akhil adds a monitoring check to the test plan.",
+        custom: "Thanks everyone. Akhil, please share the notes and actions after the meeting."
+      };
+      function riskLine(i) {
+        const sev = i.severityDev || i.severity;
+        const tier = sev === "Critical" ? "Block the release until fixed" : sev === "High" ? "Fix this sprint with verification" : sev === "Medium" ? "Next build or next sprint" : "Backlog";
+        return i.id + ", " + i.title + ", severity " + sev + ". " + tier + ".";
+      }
+      function scriptFor(um, s) {
+        const att = attendees(um);
+        const ids = att.length ? att : um.with.slice(0, 1);
+        const order = ["vikram", "meera", "arjun", "sneha", "rajesh", "priya", "rahul", "karthik", "ananya", "mohit", "fatima", "sri", "ravi", "pooja", "it"];
+        const sorted = ids.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b));
+        const chair = sorted[0];
+        const sc = [], ag = um.agenda;
+        sc.push({ who: chair, text: 'Hi all. Akhil called this meeting, "' + um.title + '". Akhil, the floor is yours.' + (ag.length ? " The agenda is: " + ag.map((a, i) => i + 1 + ") " + a).join(", ") + "." : " There is no written agenda, so please set the context first.") });
+        sc.push({ pause: 1 });
+        const bugs = jira().userBugs(s).filter((i) => i.status !== "Done"), crit = jira().openBySeverity(s, ["Critical", "High"]);
+        if (um.type === "triage") {
+          sc.push({ who: sorted.includes("meera") ? "meera" : chair, text: "Scoreboard: " + bugs.length + " open bug(s) from QA, " + crit.length + " Critical or High. SLA reminder: Critical is acknowledged in 30 minutes, High in an hour." });
+          bugs.sort((a, b) => ["Critical", "High", "Medium", "Low"].indexOf(a.severityDev || a.severity) - ["Critical", "High", "Medium", "Low"].indexOf(b.severityDev || b.severity)).slice(0, 5).forEach((i) => {
+            const dev = sorted.includes(i.assignee) ? i.assignee : sorted.find((x) => cat(x) === "dev") || chair;
+            sc.push({ who: dev, text: riskLine(i) + " " + ((i.severityDev || i.severity) === "Critical" ? "I can take it now, about a day of effort." : "Needs repro confirmation, I will look today.") });
+            if (sorted.includes("meera")) sc.push({ who: "meera", text: "Decision for " + i.id + ": " + ((i.severityDev || i.severity) === "Critical" || (i.severityDev || i.severity) === "High" ? "fix in the next build, Akhil verifies." : "schedule it, Akhil retests after the fix.") });
+          });
+          if (!bugs.length) sc.push({ who: chair, text: "There are no open QA bugs on the board to triage. Akhil, what is the test status and what are you worried about?" });
+        } else {
+          sorted.forEach((id) => {
+            const t = (L[um.type] || {})[cat(id)] || (L[um.type] || {})._ || "From my side, I will follow the agenda and help where I can.";
+            sc.push({ who: id, text: t });
+          });
+        }
+        sc.push({ who: chair, text: "Akhil, any questions or points from your side? Ask any of us by name." }, { pause: 1 });
+        if (um.type === "gonogo") {
+          const dec = crit.length ? "No-Go for now. " + crit.length + " Critical or High bug(s) are open. Fix, verify on a new build, then we meet again." : "Go. No open Critical or High bugs, rollback is ready and monitoring is defined. Please send the release announcement.";
+          sc.push({ who: sorted.includes("arjun") ? "arjun" : chair, text: "Akhil, your QA recommendation was heard. My decision: " + dec });
+        }
+        if (ACTIONS[um.type]) sc.push({ who: chair, text: ACTIONS[um.type] });
+        sc.push({ who: chair, text: "Anything else? If not, you can leave the meeting when you are done and the minutes will be mailed." }, { pause: 1 });
+        return { title: um.title, agenda: ag.length ? ag : ["(no agenda)"], script: sc, with: ids, kind: "meeting" };
+      }
+      module.exports = { TYPES, publicTypes, schedule, cancel, find, entries, nextMinute, fireDue, scriptFor, attendees };
+    }
+  });
+
+  // ../finova-workplace/server/brain-facts.js
+  var require_brain_facts = __commonJS({
+    "../finova-workplace/server/brain-facts.js"(exports, module) {
+      var AREAS = {
+        biz: { owner: "sneha", can: ["sneha", "arjun", "meera", "ravi", "priya", "rahul", "karthik", "rajesh", "mohit", "ananya"], label: "business rules" },
+        sec: { owner: "rajesh", can: ["rajesh", "priya", "rahul", "sneha", "meera", "ravi", "karthik"], label: "security design" },
+        env: { owner: "sri", can: ["sri", "ravi", "meera", "priya", "rahul", "karthik", "mohit", "ananya", "vikram", "it"], label: "environments" },
+        qapro: { owner: "meera", can: ["meera", "ravi"], label: "testing practice" },
+        qa: { owner: "meera", can: ["meera", "ravi", "vikram", "sneha", "priya", "rahul", "karthik"], label: "QA process" },
+        dev: { owner: "priya", can: ["priya", "rahul", "karthik", "rajesh", "mohit", "ananya", "sri"], label: "the code" },
+        ui: { owner: "ananya", can: ["ananya", "fatima", "mohit", "sneha"], label: "the UI" },
+        design: { owner: "fatima", can: ["fatima", "ananya", "sneha", "mohit"], label: "the designs" },
+        agile: { owner: "vikram", can: ["*"], label: "agile process" },
+        sprint: { owner: "vikram", can: ["vikram", "meera", "arjun", "sneha"], label: "the sprint" },
+        hr: { owner: "pooja", can: ["pooja"], label: "HR and admin" },
+        it: { owner: "it", can: ["it", "sri"], label: "laptop and access" },
+        people: { owner: "vikram", can: ["*"], label: "the team" }
+      };
+      var first = (id) => ({ meera: "Meera", ravi: "Ravi", sneha: "Sneha", arjun: "Arjun", vikram: "Vikram", rajesh: "Dr. Menon", priya: "Priya", rahul: "Rahul", karthik: "Karthik", ananya: "Ananya", mohit: "Mohit", fatima: "Fatima", sri: "Sri", pooja: "Pooja", it: "IT Support" })[id] || id;
+      var FACTS = [
+        {
+          id: "otp",
+          area: "biz",
+          re: /\botp\b.*(valid|expir|how long|minutes|digits|length|time)|(valid|expiry|expire).*\botp\b|how many digits.*otp/i,
+          text: "OTP is 6 digits and valid for 5 minutes. After that it must be rejected as expired.",
+          more: 'You can test expiry without waiting: shift the staging clock with POST /finova-api/dev/time-shift {"minutes":6} (it is in the API app), then verify with the old OTP.'
+        },
+        {
+          id: "otpflow",
+          area: "biz",
+          re: /how (does|do) (the )?(otp|registration|register|sign.?up)|registration (flow|process)|otp (flow|work)|how.*register/i,
+          text: "Registration is: enter a 10 digit mobile, we send a 6 digit OTP, verify it, then set a password and a 4 digit PIN. The wallet is created only after all of that succeeds.",
+          more: "If anything fails midway, no partial account must be created. That is a good negative test. OTP SMS shows in the SMS inbox inside Finova Web."
+        },
+        {
+          id: "mobile",
+          area: "biz",
+          re: /mobile.*(digit|length|valid|unique|duplicate|format|rule)|phone number.*(valid|rule|digit)|(duplicate|already registered|same mobile)/i,
+          text: "Mobile number is exactly 10 digits and must be unique. Registering an existing number must be rejected with a clear message.",
+          more: "The AC does not mention the first digit. Sneha has decided real Indian numbers start with 6 to 9, but that is not strictly enforced in 1.0."
+        },
+        {
+          id: "password",
+          area: "biz",
+          re: /password.*(rule|policy|valid|strong|length|minimum|character|special|complex|requirement)|(strong|valid).*password/i,
+          text: "Password: minimum 8 characters with at least 1 uppercase, 1 digit and 1 special character. The PIN is separate: exactly 4 digits.",
+          more: "Passwords must never appear in logs. Check LogScope after a registration to be sure."
+        },
+        {
+          id: "pin",
+          area: "biz",
+          re: /\bpin\b.*(digit|length|rule|valid|format|how many)|how many digits.*pin/i,
+          text: "PIN is 4 digits, stored as a string, so leading zeros are valid. It is needed for every transfer.",
+          more: "Five wrong PINs in a row lock the account. Support or the admin page unlocks it."
+        },
+        {
+          id: "limits",
+          area: "biz",
+          re: /(transfer|transaction|txn|payment|send|amount|upi).*(limit|max|maximum|cap|minimum|min\b|allowed)|(daily|per day|per transaction).*(limit|cap)|\blimits?\b/i,
+          text: "Transfer rules: minimum \u20B91, maximum \u20B92,00,000 per transaction and \u20B95,00,000 per day. Note is up to 50 characters, PIN is required, and on failure the money must NOT be debited.",
+          more: "The daily cap is per calendar day in IST and only successful transfers count. Boundary values to try: 0.99, 1, 2,00,000, 2,00,001, and the second transfer that crosses 5,00,000."
+        },
+        {
+          id: "dashboard",
+          area: "biz",
+          re: /dashboard.*(show|display|contain|have|what|rule|expected)|what.*(dashboard)|(balance|available balance).*(show|display)/i,
+          text: "Dashboard shows balance, available balance, the last 5 transactions and pending UPI requests. Amounts use Indian grouping, for example \u20B91,23,456.78.",
+          more: 'For 1.0 balance and available balance are the same number. They only differ once UPI holds arrive. The empty state says "No transactions yet".'
+        },
+        {
+          id: "token",
+          area: "sec",
+          re: /(token|session|jwt|login).*(expire|expiry|timeout|lifetime|valid for|how long)|(expire|timeout).*(token|session)/i,
+          text: "Access tokens expire after 15 minutes. After that the API must return 401 with TOKEN_EXPIRED and the UI must send the user to login.",
+          more: "To test it fast, shift the staging time by 16 minutes using the dev time-shift endpoint, then call any authenticated API."
+        },
+        {
+          id: "lock",
+          area: "biz",
+          re: /(account|pin).*(lock|locked|unlock)|wrong pin|(lock|unlock).*(account|user)/i,
+          text: "After 5 consecutive wrong PINs the account locks. The counter resets after a correct PIN. Unlock is through support or the admin page (Finova admin, in the Finova app toolbar).",
+          more: "Test the 4th wrong attempt, the 5th, and then a correct PIN on the locked account. It should still be refused."
+        },
+        {
+          id: "scope",
+          area: "sprint",
+          re: /(sprint|release).*(scope|stories|include|cover)|what.*(stories|in scope|out of scope)|which stories|scope/i,
+          text: "Sprint 1 has PROJ-101 Registration, PROJ-102 Dashboard, PROJ-103 Money transfer and PROJ-104 UPI (in progress, NPCI sandbox is mocked). Out of scope for 1.0: investments, credit cards, international transfers, KYC upload.",
+          more: "PROJ-104 is a stretch item. Test what is there but do not raise bugs on parts that are still unfinished."
+        },
+        {
+          id: "accounts",
+          area: "env",
+          re: /(test|seed|seeded|demo|sample|staging).*(account|user|data|login|credential|mobile)|which (account|user).*(use|login)|password.*(staging|test|seed)|test data/i,
+          text: "Staging accounts all use password Test@1234. 9000000001 PIN 1234 (about \u20B91.25 lakh), 9000000002 PIN 4321 (about \u20B925 lakh, good for limits), 9000000003 PIN 1111 (\u20B9100 only), 9000000004 PIN 2222 (120 transactions), 9000000005 PIN 3333 (empty).",
+          more: "New registrations on staging get \u20B910,000. Staging is shared, so prefer your own registered account for destructive tests."
+        },
+        {
+          id: "envurl",
+          area: "env",
+          re: /(staging|test|qa|environment|env).*(url|link|address|where|open|access|host)|where.*(app|staging|application)|base url/i,
+          text: "Staging is the Finova Web app in your dock, and the API is under /finova-api (Swagger from the Finova toolbar). Admin helpers are in the Finova toolbar too.",
+          more: "test-finova-01, a separate seeded environment, is still being set up by Sri."
+        },
+        {
+          id: "vpn",
+          area: "it",
+          re: /\bvpn\b|can.?t connect|cannot connect|connection (issue|problem)|no access to staging/i,
+          text: "Install the VPN profile finova-vpn-hyd from the IT portal, sign in with your company mail, then retry. If it still fails, raise a ticket in People (IT section) with the error screenshot.",
+          more: "Check the clock on your laptop too. A wrong system time breaks the VPN certificate.",
+          by: { sri: "Use the finova-vpn-hyd profile. If it still fails after reinstalling, send me the exact error and I will check the gateway logs.", it: "Please raise a ticket in People (IT) with the error screenshot and your asset tag. I will pick it up." }
+        },
+        {
+          id: "dbaccess",
+          area: "env",
+          re: /(database|\bdb\b|sql|datapeek|query).*(access|read|write|permission|can i)|access.*(database|\bdb\b)/i,
+          text: "You have read-only access through DataPeek in the dock. QA does not get write access to staging data, and there is no production access.",
+          more: "To change test data use the admin page or the API, so there is a trail."
+        },
+        {
+          id: "logs",
+          area: "env",
+          re: /\blogs?\b.*(where|see|find|check|access|look)|where.*\blogs?\b|logscope/i,
+          text: "Open LogScope in the dock. It shows API and error logs from staging. Attach the relevant lines to your bug, devs fix faster with them.",
+          more: "Also check that passwords, PINs and tokens never appear in the logs. That is a security bug if they do."
+        },
+        {
+          id: "logbug",
+          area: "qa",
+          re: /(how|where).*(log|raise|report|create|file|write).*(bug|defect|issue)|bug (template|format|report)|good bug/i,
+          text: "Raise it in TrackBoard with: title with the area, environment and build number, exact steps, expected result (cite the AC), actual result, and evidence such as a screenshot, API request/response or log line. Vague bugs get bounced.",
+          more: "The template is in WikiPad under Bug Report Template. Set severity honestly. Money moving wrongly is Critical, a typo is Low."
+        },
+        {
+          id: "severity",
+          area: "qa",
+          re: /severity.*priority|priority.*severity|difference between (severity|priority)|how to (set|decide|choose).*(severity|priority)|\bseverity\b/i,
+          text: "Severity is how bad the failure is for the user: Critical is money or data loss, security hole or app unusable; High is a major feature broken with no workaround; Medium has a workaround; Low is cosmetic. Priority is how soon we fix it, which the team decides in triage.",
+          more: "A typo on the login page is Low severity but can be High priority if the CEO sees it tomorrow. They are different questions."
+        },
+        {
+          id: "reqs",
+          area: "biz",
+          re: /(where|how).*(find|get|read|see|check).*(requirement|brd|spec|acceptance|criteria|ac\b|documentation|docs)|requirements?\b.*(where|document)|\bbrd\b/i,
+          text: "Read Product Overview and Business Rules in WikiPad first. Each story in TrackBoard (PROJ-101 to 104) also has acceptance criteria. If something is unclear, write it as a question on the story and Sneha will answer.",
+          more: "Sneha updates the acceptance criteria when a question exposes a gap, so check the story again after she replies."
+        },
+        {
+          id: "review",
+          area: "qapro",
+          re: /(review|check|look at|verify).*(my )?(test ?cases?|test plan|test scenarios?)|(my )?test ?cases?.*(review|ready|check)/i,
+          text: "Yes. Open Tests in the dock, pick the story and press Request Review. I look for negative, boundary and security coverage, not only happy paths, and reply in your DM.",
+          more: "Before you ask: every case needs a clear title, steps, one expected result and a link to the story.",
+          by: { ravi: "Sure, send it through Request Review in Tests and I will have a look too. Make sure each case has a single clear expected result.", meera: "Request a review from the Tests app on the story. I check coverage of negative, boundary and security cases. I will reply in your DM." }
+        },
+        {
+          id: "testcases",
+          area: "qapro",
+          re: /(how many|how much|enough).*(test ?cases?)|test ?case.*(naming|format|write|template|how to|standard)|(write|writing).*test ?cases?/i,
+          text: "There is no magic number. For each story cover every acceptance criterion, then negative, boundary and security cases. Name them TC-<story>-<number>, one clear expected result per step. Link each one to its story in TestVault.",
+          more: 'Use Request Review in TestVault and I will check coverage. Do not write "works fine" as an expected result, write the exact message or value.'
+        },
+        {
+          id: "first",
+          area: "qapro",
+          re: /(what|where).*(test|start).*(first|begin|start)|where (do|should) i start|what should i (do|test)|first (task|day|week)|priorit(y|ise|ize).*test/i,
+          text: "Start with the smoke test of the current build: register, login, dashboard, one transfer. Then write test cases for PROJ-101 and test it story by story. Do the API in Postman before the UI.",
+          more: "Post a short build verified note in #finova-qa when you finish: tested, passed, failed, open risks."
+        },
+        {
+          id: "automation",
+          area: "qapro",
+          re: /automation|playwright|selenium|page object|rest.?assured|framework|script(s)?\b.*(write|tool)/i,
+          text: "For automation we use Playwright for the UI and Postman or REST-assured for the API, with the Page Object pattern, no hard sleeps, and no credentials inside scripts. Raise a pull request in the Code app and Ravi reviews it.",
+          more: "Start with the smoke flow: register, login, transfer. Those three give the most value per script."
+        },
+        {
+          id: "standup",
+          area: "qa",
+          re: /\bstand.?up\b|\beod\b|end of day|daily (update|status)|status (mail|email)/i,
+          text: "Post in #standup at the start of the day: Yesterday, Today, Blockers. At the end of the day send an EOD mail to Meera with done, in progress, blockers and plan for tomorrow.",
+          more: "A template is in Drive. Meera reads these every evening and wants the same four parts each day."
+        },
+        {
+          id: "perf",
+          area: "qa",
+          re: /performance|load test|jmeter|compatib|browserstack|cross.?browser|regression/i,
+          text: "Plan: smoke on every build, full regression before go/no-go, JMeter for dashboard and transfer performance before launch, and BrowserStack for Chrome, Safari and Android Chrome.",
+          more: "Exit criteria are no open Critical or High bugs and all P0 stories verified."
+        },
+        {
+          id: "api",
+          area: "dev",
+          re: /\bapi\b.*(auth|token|header|endpoint|swagger|base|docs|collection)|postman|swagger|endpoints?\b/i,
+          text: "Base path is /finova-api. Log in at POST /v1/login to get a token, then send it as Authorization: Bearer <token>. Open the API docs from the Finova toolbar, and the Postman collection is in the API app.",
+          more: "Main endpoints: /v1/register/otp, /v1/register/verify, /v1/login, /v1/dashboard, /v1/transfer, /v1/transactions, /v1/receipts/{id}, /v1/upi/collect."
+        },
+        {
+          id: "design",
+          area: "design",
+          re: /\b(figma|design|colou?rs?|font|mockup|wireframe|style guide|tap target|ux)\b/i,
+          text: "Designs are in the Figma export in Drive. Primary colour is #0f766e, error is #b91c1c, currency is \u20B9 with Indian grouping, and the minimum tap target is 44px.",
+          more: "Flows covered: Login, Register, OTP, Dashboard, Transfer, Receipt. If the build differs from the design, raise it as a UI bug with a screenshot."
+        },
+        { id: "idcard", area: "hr", re: /id card|identity card|access card|badge/i, text: "Collect your ID card from reception, it is a step on your onboarding checklist in the People app. Carry the offer letter if they ask.", more: "Tick it on the checklist once you have it so I can close that item." },
+        {
+          id: "hr",
+          area: "hr",
+          re: /\b(leave|holiday|payroll|salary slip|policy|policies|id card|asset form|reimburse|insurance|wfh|work from home)\b/i,
+          text: "Everything for HR and onboarding is in the People app: checklist, policies and forms. Tell me exactly what you need and I will sort it.",
+          more: "Your onboarding checklist has the payroll form, the ID card and the policy acknowledgement."
+        },
+        {
+          id: "laptop",
+          area: "it",
+          re: /\blaptop\b|\bemail account\b|mail (not|issue)|password reset|access request|permission to access/i,
+          text: "Please raise a ticket in the People app under IT. Add your asset tag and what you see on screen so it can be tracked.",
+          more: "If it blocks your work, say so in the ticket and I will prioritise it."
+        },
+        {
+          id: "meetings",
+          area: "sprint",
+          re: /(sprint|meeting|ceremon|refinement|retro|planning|demo|go.?no.?go).*(when|time|schedule|today|tomorrow|agenda)|when.*(meeting|refinement|planning|retro|demo|standup)|what meetings?/i,
+          text: (c) => c.meetingsLine,
+          more: "Open the Calendar app and press Join when the meeting starts. Come prepared with your numbers."
+        },
+        {
+          id: "sched",
+          area: "agile",
+          re: /(how|can i|where).*(schedule|set up|setup|organi[sz]e|conduct|call|create|book|host|arrange).*(meeting|ceremony|session|review|retro|standup)|(schedule|conduct).*(meeting)/i,
+          text: "Open Calendar and press Schedule meeting. Pick a type (standup, planning, triage, go/no-go and more), choose the people, the day and time, and write the agenda. Invitees reply with accept, decline or tentative, and you press Join when it starts.",
+          more: "Real teams: send an agenda in the invite, keep the timebox, and mail the minutes with actions after."
+        },
+        {
+          id: "ceremony",
+          area: "agile",
+          re: /(sprint planning|refinement|grooming|retro(spective)?|sprint review|demo|ceremon|scrum|timebox|how long.*(standup|planning|retro|review))/i,
+          text: "For a 2 week sprint: planning about 2 hours, daily standup 15 minutes or less, refinement about 1 hour a week, sprint review about 90 minutes, retrospective about 90 minutes. QA joins all of them: refinement for the what-if questions, planning for the test estimate, review for quality numbers.",
+          more: "Full table is in WikiPad: How real teams run Scrum."
+        },
+        {
+          id: "dod",
+          area: "agile",
+          re: /definition of (done|ready)|\bdod\b|\bdor\b|when is a story (done|ready)/i,
+          text: "Ready means: clear acceptance criteria, estimated, dependencies known, test data available. Done means: code reviewed and merged, tested against every AC, no open Critical or High bugs on the story, deployed to staging.",
+          more: "QA testing is part of Done. A story is not Done just because the code is merged."
+        },
+        {
+          id: "triage",
+          area: "agile",
+          re: /\btriage\b|\bsla\b|bug (priority|priorit)|hotfix|risk score/i,
+          text: "In triage QA confirms repro and severity, dev gives root cause and effort, and the PO judges business impact. Then we decide fix, defer, mitigate or hotfix and assign an owner. Typical SLAs: Critical acknowledged in 15 to 30 minutes, High in about an hour, Medium goes to the next release.",
+          more: "Schedule one from Calendar with the Bug triage template. It uses your real open bugs."
+        },
+        {
+          id: "gonogo",
+          area: "agile",
+          re: /go.?\/?.?no.?go|release readiness|exit criteria|readiness checklist|rollback/i,
+          text: "Go/No-Go: no open Critical bugs, High bugs verified or with an accepted mitigation, rollback plan confirmed, monitoring defined, sign-off from QA, PO, DevOps and security. QA gives a clear recommendation with numbers.",
+          more: "Gates: about 7 days before launch feature complete, 3 days before release candidate, then the final call hours before deploy."
+        },
+        {
+          id: "estimate",
+          area: "agile",
+          re: /story points?|estimat|planning poker|velocity|t-?shirt/i,
+          text: "We estimate in story points, a relative size that includes dev and testing, usually agreed with planning poker in refinement. Velocity is the points the team finishes per sprint. Do not turn points into hours.",
+          more: "QA should speak up in estimation: a small code change can be a big test effort."
+        },
+        {
+          id: "postmortem",
+          area: "agile",
+          re: /post.?mortem|incident|\boutage\b.*(process|review)|root cause analysis|\brca\b/i,
+          text: "After an incident we hold a blameless post-mortem: timeline, impact, root cause, what went well and badly, action items with owners and dates. Fix the system, not the person.",
+          more: "QA adds a regression test and a monitoring check so it is caught earlier next time."
+        },
+        {
+          id: "remote",
+          area: "qa",
+          re: /remote|work from home|show.*(my )?work|visible|how to (communicate|report)|team process/i,
+          text: "Remote rule: your work is only visible if you make it visible. Standup post in the morning, tickets always up to date, a build verified note after every build, an EOD mail in the evening, and a 3 line summary in the channel after any call.",
+          more: "There is a Remote Work Playbook page in WikiPad with the full routine."
+        }
+      ];
+      module.exports = { AREAS, FACTS, first };
+    }
+  });
+
+  // ../finova-workplace/server/brain.js
+  var require_brain = __commonJS({
+    "../finova-workplace/server/brain.js"(exports, module) {
+      var store = require_store();
+      var people = require_people();
+      var { AREAS, FACTS, first } = require_brain_facts();
+      var S = () => store.get();
+      var world = () => require_world();
+      var script = () => require_script();
+      var jira = () => require_jira();
+      var pick = (a) => a[Math.floor(Math.random() * a.length)];
+      var P = (id) => people.byId(id);
+      var OPEN = { rajesh: "The spec says: ", sneha: "Per the BRD: ", karthik: "As far as I know, ", ravi: "Easy one. ", rahul: "Yeah, ", pooja: "Sure! " };
+      var POOL = {
+        greet: { meera: ["{tod}, Akhil. Anything blocking you?", "{tod}. What do you need?"], ravi: ["{tod} Akhil! Chai first, then bugs \u{1F604}", "Hey! Shout if you get stuck."], sneha: ["{tod} Akhil. Do you have a question on the requirements?"], arjun: ["Hi Akhil. Quick one, I am between calls."], vikram: ["{tod} Akhil. Any blockers today?"], rajesh: ["{tod}."], priya: ["Hi Akhil. What is up?"], rahul: ["Hey Akhil! What is up?"], karthik: ["Hi Akhil! \u{1F60A} How can I help?"], ananya: ["{tod} Akhil! Need anything on the UI?"], mohit: ["Hey."], fatima: ["Hi Akhil, how is it going?"], sri: ["{tod} Akhil."], pooja: ["{tod} Akhil! \u{1F60A} How is everything going?"], it: ["Hi, IT Support here. How can I help?"], _: ["Hi Akhil!"] },
+        how: { meera: ["Good, busy with release prep. You?"], ravi: ["All good. Staging is behaving, so I am happy \u{1F604}"], sneha: ["Fine, thanks. Reviewing acceptance criteria. How are you settling in?"], arjun: ["Busy but good. Launch prep."], vikram: ["Good. Sprint is moving. How are you finding it?"], rajesh: ["Well, thank you."], priya: ["Busy, as usual. You?"], rahul: ["Doing good! Coffee is helping \u2615"], karthik: ["Good! A bit nervous about my PR \u{1F605} You?"], ananya: ["Good, thanks! Polishing some UI states."], mohit: ["Fine. Fixing stuff."], fatima: ["Good, thanks. Working on some design updates."], sri: ["Good. Pipelines are green."], pooja: ["I am great, thank you for asking! \u{1F60A} How is your day?"], it: ["Doing fine, thanks. Tickets are quiet today."], _: ["Good, thanks. You?"] },
+        thanks: { meera: ["Anytime.", "Good. Keep me posted."], ravi: ["Anytime \u{1F642}", "No problem!"], sneha: ["You are welcome."], arjun: ["Sure."], vikram: ["Anytime."], rajesh: ["You are welcome."], priya: ["Sure.", "No problem."], rahul: ["No worries!"], karthik: ["No problem! \u{1F60A}"], ananya: ["Happy to help!"], mohit: ["Np."], fatima: ["You are welcome!"], sri: ["Anytime."], pooja: ["Always happy to help! \u{1F60A}"], it: ["You are welcome. Close the ticket when done."], _: ["Anytime."] },
+        ack: { _: ["\u{1F44D}", "Cool.", "Sure, shout if you need anything."], meera: ["Good. Let me know how it goes."], ravi: ["Cool \u{1F44D}"], pooja: ["Great! \u{1F60A}"] },
+        bye: { _: ["Bye! See you tomorrow.", "Take care, Akhil."], meera: ["Send me your EOD mail before you leave."], ravi: ["Cya! Do not forget the EOD mail \u{1F604}"], pooja: ["Bye Akhil, have a lovely evening! \u{1F306}"] },
+        sorry: { _: ["No problem at all.", "No worries, it happens."], meera: ["Fine. Just do not repeat it."] },
+        praise: { _: ["Thanks, appreciate it!"], meera: ["Thanks. Let us see the release go through first."], ravi: ["Ha, thanks! Wait till you see my regression suite \u{1F604}"], pooja: ["Aww thank you! \u{1F60A}"] },
+        help: { meera: ["Sure. What is going on?"], ravi: ["Yep, tell me."], sneha: ["Of course. Which story is it about?"], arjun: ["Quickly, yes. What is it?"], priya: ["Go ahead, but include the details."], rahul: ["Yeah sure, tell me."], karthik: ["Of course! What do you need?"], _: ["Sure, tell me what is going on."] },
+        free: { _: ["Sure. Press the \u{1F4DE} Call button at the top of this chat and I will pick up."], arjun: ["Yes, a call is better than typing. Ring me."], meera: ["Yes. Press \u{1F4DE} Call at the top and I will join."], mohit: ["Ok, ring me."], karthik: ["Sure! Call me \u{1F60A}"] },
+        lunch: { _: ["Lunch at 1 today, same place?"], ravi: ["Biryani at 1, you are coming \u{1F604}"], pooja: ["Lunch at 1, cafeteria! \u{1F35B}"], meera: ["I will eat at my desk today. Enjoy."] }
+      };
+      var say = (kind, id, vars) => {
+        const p = POOL[kind];
+        return pick(p[id] || p._).replace("{tod}", vars.tod);
+      };
+      var tod = () => {
+        const m = S().clock.minute;
+        return m < 12 * 60 ? "Good morning" : m < 17 * 60 ? "Good afternoon" : "Good evening";
+      };
+      var stop = new Set("the a an is are was were be been to of in on for and or but with at by from it this that these those do does did can could would should will you your yours me my i we us they he she what when where why how which who whom if then so just please pls kindly any some about there here have has had get got let know tell say said ask asking want need like one also too very really much many more".split(" "));
+      var NAMES = new Set(people.PEOPLE.flatMap((p) => p.name.toLowerCase().replace(/["().]/g, " ").split(/\s+/)).filter((w) => w.length > 2));
+      var keywords = (t) => (t.toLowerCase().match(/[a-z][a-z0-9-]{2,}/g) || []).filter((w) => !stop.has(w) && !NAMES.has(w)).slice(0, 4);
+      var AREA_HINT = [[/\b(requirement|acceptance|criteria|\bac\b|brd|business rule|scope|clarif)/i, "biz"], [/\b(build|deploy|jenkins|staging|environment|server|vpn|access|release notes|pipeline)/i, "env"], [/\b(token|encrypt|security|auth|jwt|owasp|idor)/i, "sec"], [/\b(code|backend|api|exception|database|service|spring)/i, "dev"], [/\b(ui|button|css|layout|screen|responsive|accessib)/i, "ui"], [/\b(figma|design|colou?r|font)/i, "design"], [/\b(sprint|blocker|velocity|retro|standup|ceremony)/i, "sprint"], [/\b(test|bug|qa|regression|severity|coverage)/i, "qa"], [/\b(leave|payroll|salary|hr|policy)/i, "hr"], [/\b(laptop|email|vpn|it support)/i, "it"]];
+      var areaOf = (t) => {
+        for (const [re, a] of AREA_HINT) if (re.test(t)) return a;
+        return null;
+      };
+      var redirect = (id, areaKey) => {
+        const a = AREAS[areaKey];
+        const o = a.owner;
+        const op = { arjun: "Too deep for me. ", mohit: "Not my area. ", meera: "That is outside my side. " }[id] || "Not my area. ";
+        return op + first(o) + " owns " + a.label + ", ask them" + (id === "arjun" ? ". I am happy to jump on a call for the business side." : ". WikiPad also has the basics.");
+      };
+      var WORK_RE = /(what (are|r) you (working|doing)|what('s| is| are) (your|ur) (work|task|status|progress|plan)|(explain|tell|walk|brief|update|share|give).{0,30}(your|ur).{0,12}(work|task|progress|status)|your (work|tasks?|status|progress)|what have you (been )?(doing|done)|how('s| is) your (work|sprint)|explain (about )?(your )?work)/i;
+      function nextBuild(s) {
+        const w = world();
+        const n = script().EVENTS.filter((e) => e.type === "build" && !s.fired[e.id]).sort((a, b) => a.day - b.day || a.min - b.min)[0];
+        return n ? { n: n.n, day: n.day, time: w.fmtMin(n.min) } : null;
+      }
+      function buildAnswer(id, t) {
+        const s = S(), cur = s.finovaBuild, nb = nextBuild(s), last = s.builds[s.builds.length - 1];
+        if (!s.builds.length) return "No build is on staging yet." + (nb ? " Build #" + nb.n + " is planned for Day " + nb.day + " around " + nb.time + "." : "") + (id === "sri" ? " I will announce it in #releases as soon as Jenkins finishes." : " Sri will announce it in #releases.");
+        if (/(notes|what.*(changed|new|fixed|in (the |this )?build)|contains|include)/i.test(t) && last) return "Build #" + last.n + " has: " + last.notes.slice(0, 4).join("; ") + ".";
+        const nextTxt = nb ? "Next one is build #" + nb.n + ", planned for Day " + nb.day + " around " + nb.time + "." : "No more builds are planned right now.";
+        if (id === "sri") return "Staging is on build #" + cur + ". " + nextTxt + " I post each one in #releases.";
+        return "Staging is on build #" + cur + ". " + nextTxt + " Sri announces every build in #releases.";
+      }
+      function releaseAnswer(id, t) {
+        const s = S(), crit = jira().openBySeverity(s, ["Critical", "High"]).length;
+        if (/(move|postpone|delay|extend|push|slip|shift)/i.test(t)) return id === "arjun" ? "Investors have the 15th, so only if there is a real blocker. Bring me numbers, not feelings." : id === "meera" ? "That is Arjun\u2019s call, based on the go/no-go. My job is to give him honest numbers: right now " + crit + " open Critical/High bug(s) from your side." : "That is Arjun\u2019s call. QA gives the risk numbers in the go/no-go meeting.";
+        const base = "Release 1.0 launches on 15 Dec 2026 with code freeze on 11 Dec. We are on Day " + s.clock.day + " and staging is on build #" + s.finovaBuild + ".";
+        if (["meera", "ravi", "vikram", "arjun", "sri"].includes(id)) return base + " You have " + crit + " open Critical/High bug(s) right now, exit criteria need zero.";
+        return base;
+      }
+      function bugCounts(s) {
+        const b = jira().userBugs(s);
+        const open = b.filter((i) => i.status !== "Done");
+        return { total: b.length, open: open.length, qa: b.filter((i) => i.status === "In QA").length, by: open.slice(0, 5).map((i) => i.id + " " + i.status).join(", ") };
+      }
+      function findIssueByText(s, t) {
+        const kw = keywords(t).filter((w) => !/^(bug|issue|fixed|status|ticket|fix|defect|problem|retest|ready|done|closed)$/.test(w));
+        if (!kw.length) return null;
+        let best = null, sc = 0;
+        s.issues.filter((i) => i.type === "bug").forEach((i) => {
+          const hay = (i.title + " " + (i.description || "")).toLowerCase();
+          const n = kw.filter((w) => hay.includes(w)).length;
+          if (n > sc) {
+            sc = n;
+            best = i;
+          }
+        });
+        return sc ? best : null;
+      }
+      function issueLine(id, i) {
+        const who = i.assignee ? first(i.assignee) : "nobody";
+        let l = i.id + " (" + i.title + ") is " + i.status + (i.resolution ? " / " + i.resolution : "") + ", assigned to " + who + ".";
+        if (i.status === "In QA") l += " It is waiting for your retest on the latest build.";
+        if (i.status === "Done" && /fix/i.test(i.resolution || "")) l += " It was fixed, retest it on the latest build to be safe.";
+        if (/info|reproduce/i.test(i.resolution || "")) l += " There is a comment asking you for more details, please check it.";
+        return l;
+      }
+      function sprintAnswer(id) {
+        const s = S(), st = s.issues.filter((i) => i.type !== "bug" && /^PROJ-10\d/.test(i.id));
+        const by = {};
+        st.forEach((i) => {
+          by[i.status] = (by[i.status] || 0) + 1;
+        });
+        const bits = Object.keys(by).map((k) => by[k] + " " + k).join(", ") || "no stories yet";
+        const bc = bugCounts(s);
+        return (id === "vikram" ? "Sprint 1 board right now: " : "From the board: ") + bits + ". Bugs raised by you: " + bc.total + ", " + bc.open + " still open." + (id === "vikram" ? " Tell me if anything is blocking you, that is my job." : "");
+      }
+      function meetingsLine() {
+        const s = S(), sc = script(), c = s.clock;
+        const up = sc.calendar(s).filter((e) => e.day === c.day && e.min + e.dur > c.minute).sort((a, b) => a.min - b.min);
+        const w = world();
+        if (!up.length) return "Nothing else scheduled today. Check Calendar for the next days.";
+        return "Next on the calendar: " + up.slice(0, 3).map((e) => e.title + " at " + w.fmtMin(e.min)).join(", ") + ". Press Join in Calendar when it starts.";
+      }
+      var mem = (ch, id) => {
+        const s = S();
+        s.ctx = s.ctx || {};
+        return s.ctx[ch + "|" + id] || (s.ctx[ch + "|" + id] = {});
+      };
+      var FOLLOW = /^(why|how|really|so\??|and\??|meaning|how come|but why)\W*$|(explain|elaborate|clarify)( (more|again|that|it|this|further))?\W*$|more (details?|info|about that)|what do you mean|can you (explain|clarify|elaborate)( (that|it|this|more|again|further))?\W*$|tell me more|go on|i (did not|didn't|don't|do not) (get|understand|follow)|not (clear|sure i follow)|(still )?confus/i;
+      function reply(id, raw, ctx) {
+        ctx = ctx || {};
+        const s = S();
+        const ch = ctx.ch || "dm:" + id;
+        const m = mem(ch, id);
+        let t = String(raw || "").replace(/@[a-z.]+/gi, " ").replace(/\s+/g, " ").trim();
+        if (!t) return null;
+        const words = t.split(/\s+/).length;
+        const low = t.toLowerCase();
+        const p = P(id);
+        const out = (txt, topic, more) => {
+          m.topic = topic || null;
+          m.more = more || null;
+          m.at = Date.now();
+          return txt;
+        };
+        if (FOLLOW.test(low) && words <= 8) {
+          if (m.more) {
+            const x = m.more;
+            m.more = null;
+            return x;
+          }
+          if (m.topic) return "That is everything I know on it. If you want, press \u{1F4DE} Call and we can walk through it together.";
+          return pick(["Which part do you want me to explain? Give me a bit more detail.", "Sorry, explain what exactly? Tell me which topic and I will help."]);
+        }
+        const ref = /\bPROJ-(\d+)\b/i.exec(t);
+        if (ref) {
+          const i = s.issues.find((x) => x.id.toUpperCase() === ref[0].toUpperCase());
+          if (!i) return out("I do not see " + ref[0].toUpperCase() + " on the board. Check the number in TrackBoard?");
+          return out(issueLine(id, i), "ticket");
+        }
+        const core = low.replace(/\b(hi|hello|hey|hii+|heya|yo|good (morning|afternoon|evening|day)|morning|team|everyone|folks|all|sir|madam|there|akhil|meera|ravi|sneha|arjun|vikram|priya|rahul|karthik|ananya|mohit|fatima|sri|srinivas|pooja|dev|rajesh|dr|menon|kapoor|prasad|iyer|mehta|rao|nair|sharma|das|sen|sheikh)\b/g, "").replace(/[^a-z? ]/g, " ").replace(/\s+/g, " ").trim();
+        const greetOnly = /^(hi+|hello|hey|heya|yo|good (morning|afternoon|evening|day)|morning|hii+|namaste|namaskaram)\b/.test(low) && core.split(" ").filter(Boolean).length <= 1;
+        if (greetOnly) return out(say("greet", id, { tod: tod() }), "greet");
+        if (/^(how are you|how r u|how are u|how('s| is) it going|what'?s up|wassup|sup|how have you been|how('s| is) your day)\b/.test(low.replace(/^(hi|hello|hey)[ ,]+/, "").replace(/\b(meera|ravi|sneha|arjun|vikram|priya|rahul|karthik|ananya|mohit|fatima|sri|pooja)\b/g, "").trim())) return out(say("how", id, {}), "how");
+        if (/^(thanks|thank you|thx|ty|thanks a lot|thank you so much|many thanks|cheers|tq)\b/.test(low) || /^(ok )?thanks\b/.test(low)) return out(say("thanks", id, {}), "thanks");
+        if (/^(ok|okay|k|kk|fine|cool|sure|alright|got it|understood|noted|great|nice|perfect|sounds good|ok got it|okay got it|ok thanks|will do|yes|yep|yeah|no|nope|hmm+|hm+|oh|oh ok|oh okay|i see|right)\W*$/.test(low)) return out(say("ack", id, {}), "ack");
+        if (/^(bye|good ?night|see you|see ya|cya|ttyl|signing off|logging off|talk later|have a good (evening|night|day))\b/.test(low)) return out(say("bye", id, {}), "bye");
+        if (/^(sorry|my bad|apologies|my mistake|oops)\b/.test(low)) return out(say("sorry", id, {}), "sorry");
+        if (/^(great job|good job|well done|awesome|nice work|you are (great|awesome|the best)|you.?re (great|awesome|the best))\b/.test(low)) return out(say("praise", id, {}), "praise");
+        if (/\b(lunch|biryani|chai|coffee|tea break|snacks|canteen|cafeteria)\b/.test(low) && words <= 12) return out(say("lunch", id, {}), "lunch");
+        if (/(are you|r u|you) (free|available|busy)|(free|available|time) (for|to) (a |an )?(quick |short )?(call|talk|chat|sync|discuss)|can we (talk|call|connect|sync|discuss|speak)|(quick|short) (call|chat|sync)|call me|let.?s (talk|connect|jump|hop)|hop on a call|can i call/.test(low)) {
+          const st = world().statusOf(id);
+          if (st === "meeting") return out("I am in a meeting right now. Give me 30 minutes and then ring me.");
+          return out(say("free", id, {}), "call");
+        }
+        if (/\b(do you have|got|have) (a )?(time|minute|min|sec|moment)\b|\bcan you help\b|\bneed (your )?help\b|\bhelp me\b|\bi have a (doubt|question|query)\b|\bone (doubt|question)\b|\bquick question\b|\bcan i ask\b/.test(low) && words <= 14) return out(say("help", id, {}), "help");
+        if (/\b(what('s| is) your name|your name|who are you)\b/.test(low)) return out("I am " + p.name + ", " + p.role + " here at Finova.", "self");
+        if (/\b(what('s| is) your (role|designation|job)|tell me about yourself|introduce yourself|what do you do|what.?s your role|your role)\b/.test(low)) return out("I am " + p.name + ", the " + p.role + " at Finova. " + p.knows + (p.yrs ? " About " + p.yrs + " years in the industry." : ""), "self", "Ask me anything on that and I will tell you what I know, or I will point you to the right person.");
+        const who = /\bwho('s| is| are| was)\s+(the |our |this |that )?(.+?)\??$/.exec(low);
+        if (who) {
+          const q = who[3];
+          const hit = people.PEOPLE.filter((x) => !x.me).find((x) => x.name.toLowerCase().includes(q) || q.includes(x.name.toLowerCase().split(" ")[0]) || x.role.toLowerCase().includes(q) || /product owner|\bpo\b/.test(q) && x.id === "arjun" || /\bba\b|business analyst/.test(q) && x.id === "sneha" || /scrum/.test(q) && x.id === "vikram" || /architect/.test(q) && x.id === "rajesh" || /tech lead/.test(q) && x.id === "priya" || /dev ?ops/.test(q) && x.id === "sri" || /design/.test(q) && x.id === "fatima" || /\bhr\b/.test(q) && x.id === "pooja" || /qa lead|your (lead|manager)|\bmanager\b/.test(q) && x.id === "meera" || /senior tester/.test(q) && x.id === "ravi");
+          if (hit && !/(am i|me)\b/.test(q)) return out(hit.id === id ? "That is me \u{1F642} " + p.name + ", " + p.role + "." : hit.name + " is our " + hit.role + ". " + hit.knows.split(".")[0] + ". Ping " + first(hit.id) + " directly for that.", "who");
+        }
+        if (/\b(who (should|can|do) i (ask|contact|talk|go)|who (handles|owns|knows)|whom (to|should i) (ask|contact))\b/.test(low)) {
+          const a = areaOf(t);
+          if (a) return out("For " + AREAS[a].label + ", ask " + first(AREAS[a].owner) + ".");
+          return out("Depends on the topic. Requirements: Sneha. Builds and environments: Sri. Backend: Priya. UI: Ananya. Process: Meera. Tell me the topic and I will say who.");
+        }
+        const asksStatus = /(fixed|resolved|status|retest|ready for qa|in qa|closed|done|reopen|still (failing|happening|broken)|fix(ed)? yet)/.test(low) && /(bug|issue|defect|problem|ticket|fix|login|otp|transfer|dashboard|register|pin|balance|receipt|limit)/.test(low);
+        if (asksStatus && !/\bbuild\b/.test(low.replace(/(latest|new|which|what) build/g, ""))) {
+          const i = findIssueByText(s, t);
+          if (i) return out(issueLine(id, i), "ticket");
+          return out(id === "meera" ? "I do not see a bug like that from you in TrackBoard yet. If you found it, log it with steps and evidence. If you mean a ticket, give me the number." : "I do not see a matching bug on the board. Which ticket number do you mean?", "ticket");
+        }
+        if (/(my|the) (open )?bugs\b|how many (open )?(bugs|defects|issues)|bug (count|list|summary|status)|open (bugs|defects)|bugs? (i|that i) (raised|logged|reported)|what bugs/.test(low)) {
+          const c = bugCounts(s);
+          return out("You have raised " + c.total + " bug(s), " + c.open + " still open" + (c.qa ? ", " + c.qa + " waiting for your retest" : "") + "." + (c.by ? " Open: " + c.by + "." : "") + (id === "meera" ? " I want each one triaged with evidence." : ""), "bugs");
+        }
+        if (!/\b(vpn|laptop|e-?mail|mail|internet|wi-?fi|slack|jira|zoom|teams|headset|mic|camera|badge|id card)\b/.test(low) && /(found|got|see|seeing|noticed|getting|facing|came across|observed|spotted).{0,40}(bug|issue|error|problem|defect|crash|wrong|not working)|(is|are|was) (not working|broken|failing)|doesn.?t work|does not work|\bit fails\b|throws? (an )?error/.test(low)) {
+          const reply2 = { priya: "Log it in TrackBoard with steps, build number and the log line or API response. I cannot debug from a chat message.", rahul: "Can you share the exact steps, the build number and the request/response? Then I can check it.", karthik: "Oh no, sorry! \u{1F61F} Please log it in TrackBoard with steps and I will look at it right away.", mohit: "Which device and which build? It works on my Pixel. Log it with steps and I will check.", meera: "Log it in TrackBoard with the template: steps, expected, actual, environment, evidence. I will see it in triage.", ravi: "Nice catch! Add the exact request and response, then log it in TrackBoard. Devs love copy-paste evidence.", sneha: "Please log it with the acceptance criterion it breaks, so I can confirm whether it is a bug or a gap in the requirement.", sri: "If it is environment related send me the time and the error text. Otherwise log it in TrackBoard.", rajesh: "Raise it formally with steps and evidence. If it touches security, mark it Critical and tell Meera.", ananya: "Please add a screenshot, browser and screen size to the bug in TrackBoard. UI issues need those.", vikram: "Log it in TrackBoard so it is visible on the board. If it blocks you, tell me and I will chase it.", arjun: "Log it with Meera in the loop. Tell me only if it affects the launch.", fatima: "Thanks for flagging it. If it is visual, log it with a screenshot and I will check it against the design." }[id] || "Please log it in TrackBoard with steps and evidence.";
+          return out(reply2, "bugreport", "Include: title with the area, steps, expected (cite the AC), actual, environment with build number, and evidence. The template is in WikiPad.");
+        }
+        if (/\b(build|deploy|deployment|deployed|new version|latest version|staging (is )?(updated|ready|down|up)|release notes)\b/.test(low) && !/\b(test case|test plan|build (a|an) )/.test(low)) {
+          const b = buildAnswer(id, low);
+          return out(b, "build", "Smoke test every new build first: register, login, dashboard, one transfer. Then retest the fixes.");
+        }
+        if (/\b(release|launch|go.?live|go.?no.?go|deadline|code freeze|sign.?off|due date)\b/.test(low) && !/\b(what is|what's|what are|explain|how does|how do|meaning of|define)\b.*(go.?\/?.?no.?go|sign.?off|exit criteria)/.test(low)) return out(releaseAnswer(id, low), "release", "Exit criteria: no open Critical or High bugs and all P0 stories verified. The go/no-go meeting decides.");
+        if (/(sprint|board|burn ?down|velocity).*(status|progress|going|how)|how.*(is|are).*(sprint|team|board)|who is (blocked|free)|any blockers?/.test(low)) return out(sprintAnswer(id), "sprint");
+        if (WORK_RE.test(low) && id !== "akhil") {
+          let b = [];
+          try {
+            b = script().workBrief(id);
+          } catch (e) {
+          }
+          if (b.length) return out(b.slice(0, 3).join(" "), "work", b.slice(3).join(" ") || null);
+        }
+        const plain = /^(what('s| is| are)|how (much|many|long)|tell me|which|where)\b/.test(low) && words <= 10;
+        const tryKB = () => {
+          try {
+            const k = script().clarify(t, id);
+            if (k) return out(k, "kb");
+          } catch (e) {
+          }
+          return null;
+        };
+        const tryFacts = () => {
+          const ctxObj = { meetingsLine: meetingsLine() };
+          for (const f of FACTS) {
+            if (!f.re.test(low)) continue;
+            const a = AREAS[f.area];
+            const can = a.can.includes("*") || a.can.includes(id);
+            if (f.by && f.by[id]) return out(f.by[id], f.id, f.more);
+            if (!can) return out(redirect(id, f.area), f.id);
+            const txt = typeof f.text === "function" ? f.text(ctxObj) : f.text;
+            const open = Math.random() < 0.5 ? OPEN[id] || "" : "";
+            return out(open + (/[,:] $/.test(open) && /^[A-Z]/.test(txt) && !/^(OTP|PIN|PROJ|API|IT)/.test(txt) ? txt.charAt(0).toLowerCase() + txt.slice(1) : txt), f.id, f.more);
+          }
+          return null;
+        };
+        let r1 = plain ? tryFacts() : tryKB();
+        if (r1) return r1;
+        r1 = plain ? tryKB() : tryFacts();
+        if (r1) return r1;
+        if (words <= 3 && !/[?]/.test(t) && !areaOf(t)) return out(pick(["Sorry, I did not get that. Can you say it as a full question?", "Hmm, I did not follow. Could you rephrase?"]), "fallback");
+        const kw = keywords(t).slice(0, 3);
+        const area = areaOf(t);
+        const about = kw.length ? " about " + kw.join(" ") : "";
+        if (area && AREAS[area].owner !== id && !AREAS[area].can.includes(id)) return out(redirect(id, area), "redirect");
+        const ask = { meera: "I do not have a clear answer" + about + " yet. Which story and which scenario are you checking?", ravi: "Hmm, not sure" + about + ". Which flow are you on, and what did you see?", sneha: "That is not specified in the acceptance criteria" + about + ". Give me the exact scenario and I will check with Arjun, then update the story.", arjun: "Let us not decide that in chat. Ring me, or write it as a question on the story.", vikram: "Not sure I follow" + about + ". Is this a blocker? Tell me what you need and who from.", rajesh: "That is not covered in the specification" + about + ". State the exact scenario.", priya: "Need more context" + about + ". Which API or screen, which build, and what did you expect?", rahul: "Hmm, I am not sure" + about + ". Can you give me the exact steps?", karthik: "I am not sure" + about + " \u{1F605} Let me ask Priya and come back to you. What is the exact case?", ananya: "Could you tell me which screen and which state" + about + "? I can then check it.", mohit: "What exactly? Which screen and device?", fatima: "Could you tell me which screen or flow you mean" + about + "? I will check the design.", sri: "Be specific" + about + ": which environment, which build, what error?", pooja: "Hmm, I am not sure" + about + " \u{1F60A} Can you tell me a bit more? If it is an IT thing, raise a ticket in People.", it: "Could you raise a ticket in People with the details" + about + "?" }[id] || "Could you tell me a bit more" + about + "?";
+        return out(ask, "fallback");
+      }
+      function ownerFor(text) {
+        const a = areaOf(text);
+        return a ? AREAS[a].owner : null;
+      }
+      module.exports = { reply, ownerFor, areaOf };
+    }
+  });
+
   // ../finova-workplace/server/script.js
   var require_script = __commonJS({
     "../finova-workplace/server/script.js"(exports, module) {
@@ -1957,6 +2708,7 @@ window.__FIN={"index":"<!doctype html>\n<html lang=\"en\"><head><meta charset=\"
         const d = s.clock.day, prog = coach().progress(s), bugs = jira().userBugs(s);
         const M = {
           call: () => callScript(opts, s),
+          custom: () => require_meetings().scriptFor(opts.um, s),
           standup: () => {
             const up = { rahul: ["Working on OTP and transfer limits for 101 and 103. No blockers.", "Fixing review comments on transfer. Waiting for Priya on the limits logic.", "Bug fixes from QA, then the PIN lock work."], karthik: ["UPI collect API, the sandbox contract is still changing, a bit blocked.", "Swagger examples and the dashboard query, almost done.", "Fixing a few small bugs. Sorry, slow yesterday!"], ananya: ["Dashboard skeleton and formatting. No blockers.", "Responsive fixes for the transfer screen.", "Polishing the empty states."], priya: ["Code reviews and rate limiting for auth endpoints.", "Performance look at the dashboard query.", "Security hardening, will pick up QA bugs after."], sri: ["Setting up test-finova-01. Builds go out from develop after the nightly.", "Jenkins is stable. Next build planned today.", "Working on the environment. Staging stays up unless I say otherwise."], mohit: ["Flutter screens for dashboard. Will sync with API changes.", "Biometric spike on hold, the UPI intent is first.", "Mobile build is ready for the next API build."], ravi: ["Regression pack for onboarding, helping Akhil with data.", "Updating regression cases for the new build.", "Exploratory on transfer, nothing blocking."] };
             const pickU = (k) => up[k][(d + k.length) % up[k].length];
@@ -2070,7 +2822,7 @@ window.__FIN={"index":"<!doctype html>\n<html lang=\"en\"><head><meta charset=\"
         };
         const m = M[mid]();
         m.id = mid;
-        m.with = opts && opts.with || WITH[mid] || ["meera"];
+        m.with = opts && opts.with || m.with || WITH[mid] || ["meera"];
         return m;
       }
       var chain = Promise.resolve();
@@ -2177,7 +2929,12 @@ window.__FIN={"index":"<!doctype html>\n<html lang=\"en\"><head><meta charset=\"
             }
             return;
           }
-          const reply = await world.compose(who, text, { kind: "chat", transcript: l.transcript.slice(-8).map((x) => P(x.who) + ": " + x.text).join("\n") });
+          try {
+            const own = require_brain().ownerFor(text);
+            if (own && l.with.includes(own) && !addressed && l.kind !== "call") who = own;
+          } catch (e) {
+          }
+          const reply = await world.compose(who, text, { kind: "chat", ch: "meet:" + l.id + ":" + who, transcript: l.transcript.slice(-8).map((x) => P(x.who) + ": " + x.text).join("\n") });
           await speak(me, who, reply);
         });
       }
@@ -2439,7 +3196,7 @@ window.__FIN={"index":"<!doctype html>\n<html lang=\"en\"><head><meta charset=\"
         hub.broadcast({ type: "typing", ch, who });
       }
       function botSay(ch, from, text, delay, opts) {
-        const d = delay == null ? 900 + text.length * 28 + rand(0, 1500) : delay;
+        const d = delay == null ? 700 + Math.min(text.length * 14, 4200) + rand(0, 900) : delay;
         typing(ch, from);
         return new Promise((res) => setTimeout(() => res(postMessage(ch, from, text, opts)), d));
       }
@@ -2522,6 +3279,12 @@ ${facts ? "Facts you are sure about (answer from these when asked):\n" + facts +
           const out = await ai.ask(systemPrompt(botId, ctx.kind), [{ role: "user", content: prompt }], ctx.kind === "mail" ? 380 : 180);
           if (out) return out.replace(/^[A-Za-z .\"]+:\s*/, "");
         }
+        try {
+          const b = require_brain().reply(botId, text, { ch: ctx.ch || "dm:" + botId, kind: ctx.kind });
+          if (b) return b;
+        } catch (e) {
+          console.error("brain", e.message);
+        }
         const kb = sc.clarify(text, botId);
         if (kb) return kb;
         return lines.scripted(botId, text);
@@ -2531,7 +3294,8 @@ ${facts ? "Facts you are sure about (answer from these when asked):\n" + facts +
         if (ch.startsWith("dm:")) return [ch.slice(3)];
         const named = people.PEOPLE.filter((p) => !p.me && (t.includes("@" + p.handle) || t.includes("@" + p.id) || t.includes("@" + p.name.split(" ")[0].toLowerCase()) || t.includes("@" + p.name.split(" ")[1 > 0 ? 0 : 0].toLowerCase())));
         if (named.length) return [named[0].id];
-        const topic = lines.topic(text);
+        const own = require_brain().ownerFor(text), topic = lines.topic(text);
+        if (own && (ch === "finova-dev" || ch === "finova-qa")) return [own];
         const by = {
           "finova-qa": topic === "status" || topic === "review" || topic === "release" ? "meera" : "ravi",
           "finova-dev": topic === "env" || topic === "build" ? "sri" : topic === "req" ? "sneha" : /ui|screen|button|css|layout|format/i.test(text) ? "ananya" : /mobile|android|flutter|ios/i.test(text) ? "mohit" : topic === "bug" ? "rahul" : "priya",
@@ -2559,14 +3323,15 @@ ${facts ? "Facts you are sure about (answer from these when asked):\n" + facts +
             store.save();
             continue;
           }
-          const busy = { easy: 0, realistic: 0.08, hard: 0.25 }[s.settings.difficulty] || 0.08;
+          const busy = { easy: 0, realistic: 0.08, hard: 0.25 }[s.settings.difficulty];
+          const busyP = busy == null ? 0.08 : busy;
           let extra = 0;
-          if (st === "meeting" || Math.random() < busy) {
+          if (st === "meeting" || Math.random() < busyP) {
             await botSay(msg.ch, id, st === "meeting" ? "In a meeting, will check in 30 mins \u{1F64F}" : "Give me 10 mins, in the middle of something.", 2500, { parent: msg.parent });
-            extra = rand(25e3, 5e4);
+            extra = rand(1e4, 18e3);
             await new Promise((r) => setTimeout(r, extra));
           }
-          const reply = await compose(id, msg.text, { kind: "chat", transcript: transcript(msg.ch, 8) });
+          const reply = await compose(id, msg.text, { kind: "chat", transcript: transcript(msg.ch, 8), ch: msg.ch });
           await botSay(msg.ch, id, reply, null, { parent: msg.parent });
         }
       }
@@ -2576,7 +3341,7 @@ ${facts ? "Facts you are sure about (answer from these when asked):\n" + facts +
         const text = mail.subject + "\n" + mail.body, sc = require_script();
         await new Promise((r) => setTimeout(r, rand(12e3, 3e4)));
         let body = sc.mailSpecial(mail, to, S());
-        if (!body) body = await compose(to, text, { kind: "mail" });
+        if (!body) body = await compose(to, text, { kind: "mail", ch: "mail:" + to });
         if (body.length < 140 && !/regards|thanks/i.test(body)) body = "Hi Akhil,\n\n" + body + "\n\nThanks,\n" + people.byId(to).name.split(" ")[0];
         sendMail({ from: to, to: ["akhil"], subject: /^re:/i.test(mail.subject) ? mail.subject : "Re: " + mail.subject, body });
         toast("New mail from " + people.byId(to).name, "Re: " + mail.subject, { app: "mail" });
@@ -2607,6 +3372,11 @@ ${facts ? "Facts you are sure about (answer from these when asked):\n" + facts +
           }
         }
         runEvents();
+        try {
+          require_meetings().fireDue(s);
+        } catch (e) {
+          console.error("meetings", e.message);
+        }
         if (Date.now() - lastBroadcast > 1e3) {
           lastBroadcast = Date.now();
           hub.broadcast({ type: "clock", clock: clockPayload(), presence: Math.floor(c.minute) % 5 === 0 ? presenceMap() : void 0 });
@@ -2631,7 +3401,7 @@ ${facts ? "Facts you are sure about (answer from these when asked):\n" + facts +
           if (due.length) {
             s.queue = s.queue.filter((q) => !due.includes(q));
             due.forEach(async (q) => {
-              const r = await compose(q.bot, q.text, { kind: "chat", transcript: transcript(q.ch, 6) });
+              const r = await compose(q.bot, q.text, { kind: "chat", transcript: transcript(q.ch, 6), ch: q.ch });
               botSay(q.ch, q.bot, "Sorry for the delay, saw this now. " + r, 1500, { parent: q.parent });
             });
           }
@@ -2641,6 +3411,10 @@ ${facts ? "Facts you are sure about (answer from these when asked):\n" + facts +
       function nextEventMinute() {
         const s = S(), sc = require_script(), c = s.clock;
         const t = sc.EVENTS.filter((e) => !s.fired[e.id] && e.day === c.day && e.min > Math.floor(c.minute)).map((e) => e.min);
+        try {
+          require_meetings().nextMinute(s).forEach((x) => t.push(x));
+        } catch (e) {
+        }
         return t.length ? Math.min.apply(null, t) : 19 * 60;
       }
       function nextDay() {
@@ -2792,6 +3566,77 @@ Exit criteria: no open Critical/High bugs, all P0 stories verified.` },
 - Automation: Playwright for UI, REST-assured/Postman for API. Page Object pattern. No hard sleeps.
 - Pull requests need one review. Include what you tested.
 - Never put real data or credentials in test scripts.` },
+        { id: "ceremonies", title: "How real teams run Scrum (ceremonies and timeboxes)", body: `# How real teams run Scrum
+Most product teams work in sprints (1 to 4 weeks, ours is 2). These are the standard meetings and their usual timeboxes for a 2 week sprint:
+| Meeting | Purpose | Timebox | Output |
+|---|---|---|---|
+| Sprint planning | Decide what to deliver and how | about 2 hours | Sprint backlog |
+| Daily standup | Share progress, surface blockers | 15 minutes or less, every morning | Aligned team, blockers visible |
+| Backlog refinement | Clarify and estimate upcoming stories | about 1 hour per week | Stories that are Ready |
+| Sprint review (demo) | Show Done work to stakeholders, collect feedback | about 90 minutes | Feedback, backlog changes |
+| Retrospective | Improve how the team works | about 90 minutes | 2 or 3 actions with owners |
+
+## Where QA fits
+- Refinement: ask the "what if" questions (limits, failures, security) before code exists.
+- Planning: give a test-effort estimate, not just dev estimates. Testing is part of Done.
+- Standup: say what you tested, what you will test and what blocks you. It is not a status report for managers.
+- Review: share quality status with numbers (cases run, bugs by severity, risks).
+- Retro: bring facts (late builds, bugs without logs) and suggest one fix.
+
+## Definition of Ready (story can enter a sprint)
+Clear acceptance criteria, estimated, dependencies known, test data available, designs attached if needed.
+## Definition of Done (story can be called finished)
+Code reviewed and merged, unit tests pass, tested by QA against every acceptance criterion, no open Critical or High bugs on the story, deployed to staging, documentation updated.
+
+Use **Calendar > Schedule meeting** to run any of these yourself.
+Sources: Atlassian "A guide to agile ceremonies and scrum meetings" (atlassian.com/agile/scrum/ceremonies).` },
+        { id: "triage", title: "Bug triage, severity, priority and SLAs", body: `# Bug triage
+A triage meeting decides, for every open defect: fix now, defer (with conditions), mitigate, or hotfix. It is owned by the QA lead or release manager.
+## Who attends and why
+- QA: confirms reproduction and severity. Dev: root cause and fix effort. Product Owner: business impact. DevOps: deployment and rollback impact. Security joins for data exposure.
+## What every bug needs
+ID, title, environment and build, exact steps, expected vs actual, severity, customer impact, reproducibility, logs or screenshots.
+## Severity vs priority
+Severity is technical impact. Priority is business urgency. A typo on the login page is Low severity but may be a High priority.
+## Example SLAs (teams set their own)
+| Priority | Acknowledge | Fix |
+|---|---|---|
+| P0 / Critical | 15-30 minutes | hotfix within about 4 hours |
+| P1 / High | 1 hour | 24-72 hours |
+| P2 / Medium | next triage | next release or patch |
+| P3 / Low | backlog | when scheduled |
+## A 45 minute triage agenda
+1. Scoreboard of open defects, new P0/P1, SLA misses (5 min)
+2. Review the top 3-5 risks with repro and fix estimate (15 min)
+3. Decide fix, defer, mitigate or hotfix, assign owner and date (10 min)
+4. Dependencies, rollback, monitoring (10 min)
+5. Confirm tracker updates, verification owners, next check-in (5 min)
+Outputs: updated status and owner on each bug, a decision record, a readiness count by severity.
+Source: published bug triage and go/no-go decision framework (dev.to, beefedai).` },
+        { id: "gonogo", title: "Release go / no-go and readiness checklist", body: `# Go / No-Go
+Release gates commonly used:
+- **Feature complete (about T-7 days):** no open P0 bugs, P1s have a mitigation plan and an owner, monitoring defined.
+- **Release candidate (about T-3 days):** no unresolved P0, P1 fixed and verified, remaining P2s have a deferral or rollback note.
+- **Final decision (hours before deploy):** zero blockers, sign-off from release manager, QA lead, product owner, DevOps and security.
+Rule of thumb: any defect that blocks money movement or exposes data is a No-Go unless a tested mitigation exists and the product owner accepts the residual risk.
+## Readiness checklist
+- Every open defect has severity, impact, steps and evidence
+- Top 5 risks have owners and ETAs
+- Rollback plan confirmed for the release candidate
+- Monitoring dashboards and alert targets defined
+- Stakeholders told the decision, with an action plan if it is No-Go
+## QA's job in the meeting
+Give a clear recommendation with numbers: open bugs by severity, test cases passed and failed, what is not tested yet, and the risks. Do not say "it looks fine".
+Finova: code freeze 11 Dec, launch 15 Dec.` },
+        { id: "postmortem", title: "Incidents and blameless post-mortems", body: `# Incident handling
+1. Detect and acknowledge (alerts, a tester or a customer reports it).
+2. Communicate in the incident channel with a short status every 30 minutes.
+3. Mitigate first (restart, rollback), investigate after.
+4. Write a post-mortem within a few days.
+## Blameless post-mortem outline
+Timeline, impact, root cause, what went well, what went badly, action items with owner and date. Fix the system, not the person.
+## QA's part
+Report with time, environment and error text. Afterwards add a regression test and a monitoring check so it is caught earlier next time.` },
         { id: "remote", title: "Remote Work Playbook (how to show your work)", body: `# Remote Work Playbook
 Working remotely means your work is only visible if you make it visible.
 ## Daily rhythm
@@ -2836,6 +3681,7 @@ Plan for tomorrow: ...` }
       var script = require_script();
       var ai = require_ai();
       var wiki = require_wiki();
+      var meetings = require_meetings();
       fin.init();
       var app = express2();
       app.use(express2.json({ limit: "12mb" }));
@@ -3099,7 +3945,19 @@ Plan for tomorrow: ...` }
         store.save();
         ok(res);
       });
-      api.get("/calendar", (req, res) => res.json({ events: script.calendar(S()), clock: world.clockPayload() }));
+      api.get("/calendar", (req, res) => res.json({ events: script.calendar(S()).concat(meetings.entries(S())), clock: world.clockPayload() }));
+      api.get("/meeting-types", (req, res) => res.json({ types: meetings.publicTypes(), people: people.PEOPLE.filter((p) => !p.me).map((p) => ({ id: p.id, name: p.name, role: p.role })), clock: world.clockPayload() }));
+      api.post("/calendar/schedule", (req, res) => {
+        const r = meetings.schedule(S(), req.body);
+        if (r.error) return bad(res, r.error);
+        hub.broadcast({ type: "calendar" });
+        ok(res, { meeting: r.um });
+      });
+      api.post("/calendar/cancel", (req, res) => {
+        if (!meetings.cancel(S(), (req.body || {}).id)) return bad(res, "not found");
+        hub.broadcast({ type: "calendar" });
+        ok(res);
+      });
       api.post("/rsvp", (req, res) => {
         S().rsvp[req.body.id] = req.body.status;
         store.save();
@@ -3107,6 +3965,12 @@ Plan for tomorrow: ...` }
       });
       api.get("/meeting", (req, res) => res.json({ live: script.snapshot() }));
       api.post("/meeting/start", (req, res) => {
+        const um = meetings.find(S(), req.body.eventId);
+        if (um) {
+          if (um.day !== S().clock.day) return bad(res, "This meeting is on Day " + um.day + ".");
+          um.attended = true;
+          return ok(res, { live: script.startMeeting("custom", { um }) });
+        }
         const e = script.EVENTS.find((x) => x.id === req.body.eventId);
         const mid = e ? e.mid : req.body.mid;
         if (!mid) return bad(res, "unknown meeting");
@@ -3357,7 +4221,7 @@ A.welcome = function () {
   <p><b>Your first 10 minutes</b></p>
   <ol><li>Open <b>Mail</b>. Pooja sent your welcome mail. Read it and follow the Day 1 schedule.</li>
   <li>Open <b>People</b> (HR/IT) and complete the onboarding checklist.</li>
-  <li>When a meeting starts you will get a notification. Open <b>Calendar</b> and press <b>Join</b>. Ask questions, the team answers.</li>
+  <li>When a meeting starts you will get a notification. Open <b>Calendar</b> and press <b>Join</b>. You can also <b>Schedule meeting</b> yourself: pick teammates, day, time and agenda. Ask questions, the team answers.</li>
   <li>Test the <b>Finova Web</b> app, raise bugs in <b>Board</b>, write test cases in <b>Tests</b>.</li>
   <li>At the end of each day send an EOD status mail to Meera.</li></ol>
   <p class="mu">Time moves by itself (see the clock on top). Use <b>Next event</b> to skip waiting and <b>Next day</b> when a day is over. The <b>Coach</b> button gives hints and feedback. Working remotely? Read the <b>Remote Work Playbook</b> in Wiki.</p>
@@ -3495,7 +4359,7 @@ const HUDDLE = { 'finova-dev': ['priya', 'rahul', 'ananya', 'sri'], 'finova-qa':
   // ---------------- Calendar
   const cal = { id: 'calendar', title: 'Calendar', label: 'Calendar', icon: '▦', color: '#2563eb', day: 1, events: [] };
   A.register(cal);
-  cal.mount = el => { el.innerHTML = '<div class="content"><div class="row"><h3 style="margin:0">Calendar</h3><span class="grow"></span><span class="mu">Meetings appear here with a Join button when they start.</span></div><div class="tabs" id="calTabs" style="margin-top:10px"></div><div id="calList"></div></div>'; };
+  cal.mount = el => { setTimeout(() => { const b = $('#calNew', el); if (b) b.onclick = () => schedForm(); }, 0); el.innerHTML = '<div class="content"><div class="row"><h3 style="margin:0">Calendar</h3><span class="grow"></span><span class="mu">Meetings appear here with a Join button when they start.</span><button id="calNew">＋ Schedule meeting</button></div><div class="tabs" id="calTabs" style="margin-top:10px"></div><div id="calList"></div></div>'; };
   cal.show = () => { cal.day = A.clock.day; calLoad(); };
   async function calLoad() { const r = await fetch('/api/calendar').then(r => r.json()); cal.events = r.events; calPaint(); }
   function calPaint() {
@@ -3505,12 +4369,41 @@ const HUDDLE = { 'finova-dev': ['priya', 'rahul', 'ananya', 'sri'], 'finova-qa':
     const ev = cal.events.filter(e => e.day === cal.day).sort((a, b) => a.min - b.min);
     $('#calList', cal.el).innerHTML = ev.map(e => `<div class="card" style="margin-bottom:10px;border-left:4px solid ${e.status === 'live' ? '#16a34a' : e.status === 'missed' ? '#dc2626' : e.status === 'attended' ? '#64748b' : '#2563eb'}"><div class="row"><b>${fmtMin(e.min)} – ${fmtMin(e.min + e.dur)}</b><span class="tag">${esc(e.title)}</span><span class="tag" style="background:${e.status === 'live' ? '#dcfce7' : e.status === 'missed' ? '#fee2e2' : '#e2e8f0'}">${e.status}</span><span class="grow"></span>
       ${e.status === 'live' || (e.status === 'upcoming' && e.day === A.clock.day && Math.abs(A.clock.minute - e.min) < 10) ? `<button data-join="${e.id}">Join</button>` : ''}${e.status === 'missed' ? `<button class="sec sm" data-join="${e.id}">Join late</button>` : ''}</div>
-      <div class="mu" style="margin-top:4px">With: ${e.with.map(w => esc(person(w).name)).join(', ')}</div>
-      ${e.status === 'upcoming' || e.status === 'live' ? `<div class="row" style="margin-top:6px"><button class="sec sm" data-rsvp="${e.id}" data-s="yes">${e.rsvp === 'yes' ? '✔ ' : ''}Accept</button><button class="sec sm" data-rsvp="${e.id}" data-s="no">${e.rsvp === 'no' ? '✔ ' : ''}Decline</button></div>` : ''}</div>`).join('') || '<p class="mu">No meetings.</p>';
+      ${e.user ? userExtra(e) : `<div class="mu" style="margin-top:4px">With: ${e.with.map(w => esc(person(w).name)).join(', ')}</div>`}
+      ${!e.user && (e.status === 'upcoming' || e.status === 'live') ? `<div class="row" style="margin-top:6px"><button class="sec sm" data-rsvp="${e.id}" data-s="yes">${e.rsvp === 'yes' ? '✔ ' : ''}Accept</button><button class="sec sm" data-rsvp="${e.id}" data-s="no">${e.rsvp === 'no' ? '✔ ' : ''}Decline</button></div>` : ''}</div>`).join('') || '<p class="mu">No meetings.</p>';
     $$('[data-join]', cal.el).forEach(b => b.onclick = async () => { const r = await api('POST', '/meeting/start', { eventId: b.dataset.join }); if (!r.ok) toast('Cannot join', r.error); });
+    $$('[data-cancel]', cal.el).forEach(b => b.onclick = async () => { if (await askOk('Cancel this meeting? Invitees will be told.')) { await api('POST', '/calendar/cancel', { id: b.dataset.cancel }); calLoad(); } });
     $$('[data-rsvp]', cal.el).forEach(b => b.onclick = async () => { await api('POST', '/rsvp', { id: b.dataset.rsvp, status: b.dataset.s }); calLoad(); });
   }
-  cal.onEvent = ev => { if (ev.type === 'toast' && /Meeting starting/.test(ev.title)) { A.bump('calendar'); if (A.cur === 'calendar') calLoad(); } if (ev.type === 'meetEnd') setTimeout(() => A.cur === 'calendar' && calLoad(), 800); };
+  const first = id => person(id).name.split(' ')[0].replace('"', '');
+  function userExtra(e) {
+    const chips = e.with.map(w => { const r = e.rsvps && e.rsvps[w]; const bg = r ? (r.st === 'yes' ? '#dcfce7' : r.st === 'no' ? '#fee2e2' : '#fef9c3') : '#e2e8f0'; return `<span class="tag" style="background:${bg}">${esc(first(w))} ${r ? (r.st === 'yes' ? '✔' : r.st === 'no' ? '✖' : '?') : '…'}</span>`; }).join(' ');
+    const why = e.with.filter(w => e.rsvps && e.rsvps[w] && e.rsvps[w].st !== 'yes').map(w => `<div class="mu" style="font-size:12px">${esc(first(w))}: ${esc(e.rsvps[w].text)}</div>`).join('');
+    const ag = (e.agenda && e.agenda.length) ? `<ol style="margin:6px 0 0 18px;padding:0">${e.agenda.map(a => `<li>${esc(a)}</li>`).join('')}</ol>` : '<div class="mu" style="font-size:12px">No agenda.</div>';
+    return `<div style="margin-top:6px">${chips}</div>${why}${ag}${e.status === 'upcoming' ? `<div class="row" style="margin-top:6px"><button class="ghost sm" data-cancel="${e.id}">Cancel meeting</button></div>` : ''}`;
+  }
+  async function schedForm() {
+    const d = await fetch('/api/meeting-types').then(r => r.json()); const now = Math.floor(A.clock.minute);
+    const tm = []; for (let m = Math.max(9 * 60 + 20, Math.ceil((now + 3) / 5) * 5); m <= 18 * 60; m += 5) tm.push(m);
+    const m = modal(`<h3 style="margin-top:0">Schedule a meeting</h3>
+      <label>Type of meeting</label><select id="smT">${d.types.map(t => `<option value="${t.id}">${esc(t.label)} (${t.dur} min)</option>`).join('')}</select><div class="mu" id="smTip" style="font-size:12px;margin-top:3px"></div>
+      <label>Title</label><input id="smN" maxlength="80">
+      <div class="grid2"><div><label>Day</label><select id="smD">${[0, 1, 2, 3, 4].map(i => `<option value="${A.clock.day + i}">Day ${A.clock.day + i}${i === 0 ? ' (today)' : ''}</option>`).join('')}</select></div>
+      <div><label>Start time</label><select id="smM">${tm.map(x => `<option value="${x}">${fmtMin(x)}</option>`).join('')}</select></div></div>
+      <label>Duration (minutes)</label><input id="smU" type="number" min="10" max="180" step="5">
+      <label>Invite teammates</label><div id="smP" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px">${d.people.map(p => `<label style="display:flex;gap:6px;align-items:center;margin:0;color:var(--ink);font-weight:400"><input type="checkbox" style="width:auto" value="${p.id}"> ${esc(p.name)} <span class="mu" style="font-size:11px">${esc(p.role)}</span></label>`).join('')}</div>
+      <label>Agenda (one item per line)</label><textarea id="smA" style="min-height:96px"></textarea>
+      <div class="row" style="margin-top:10px"><span class="mu" id="smE" style="color:var(--red)"></span><span class="grow"></span><button class="sec" id="smX">Cancel</button><button id="smOK">Send invites</button></div>`, true);
+    const fill = () => { const t = d.types.find(x => x.id === $('#smT', m).value); $('#smTip', m).textContent = t.tip; $('#smN', m).value = t.id === 'custom' ? '' : t.label; $('#smU', m).value = t.dur; $('#smA', m).value = t.agenda.join('\n'); $$('#smP input', m).forEach(c => c.checked = t.with.includes(c.value)); };
+    $('#smT', m).onchange = fill; fill();
+    $('#smX', m).onclick = () => m.remove();
+    $('#smOK', m).onclick = async () => {
+      const r = await api('POST', '/calendar/schedule', { type: $('#smT', m).value, title: $('#smN', m).value, day: Number($('#smD', m).value), min: Number($('#smM', m).value), dur: Number($('#smU', m).value), with: $$('#smP input:checked', m).map(c => c.value), agenda: $('#smA', m).value });
+      if (!r.ok) { $('#smE', m).textContent = r.error; return; }
+      m.remove(); toast('Invitations sent', 'Replies will arrive shortly. Check Calendar.'); cal.day = r.meeting.day; calLoad();
+    };
+  }
+  cal.onEvent = ev => { if (ev.type === 'calendar' && A.cur === 'calendar') calLoad(); if (ev.type === 'toast' && /Meeting starting/.test(ev.title)) { A.bump('calendar'); if (A.cur === 'calendar') calLoad(); } if (ev.type === 'meetEnd') setTimeout(() => A.cur === 'calendar' && calLoad(), 800); };
 })();
 
 ;

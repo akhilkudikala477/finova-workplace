@@ -39,7 +39,7 @@
   // ---------------- Calendar
   const cal = { id: 'calendar', title: 'Calendar', label: 'Calendar', icon: '▦', color: '#2563eb', day: 1, events: [] };
   A.register(cal);
-  cal.mount = el => { el.innerHTML = '<div class="content"><div class="row"><h3 style="margin:0">Calendar</h3><span class="grow"></span><span class="mu">Meetings appear here with a Join button when they start.</span></div><div class="tabs" id="calTabs" style="margin-top:10px"></div><div id="calList"></div></div>'; };
+  cal.mount = el => { setTimeout(() => { const b = $('#calNew', el); if (b) b.onclick = () => schedForm(); }, 0); el.innerHTML = '<div class="content"><div class="row"><h3 style="margin:0">Calendar</h3><span class="grow"></span><span class="mu">Meetings appear here with a Join button when they start.</span><button id="calNew">＋ Schedule meeting</button></div><div class="tabs" id="calTabs" style="margin-top:10px"></div><div id="calList"></div></div>'; };
   cal.show = () => { cal.day = A.clock.day; calLoad(); };
   async function calLoad() { const r = await fetch('/api/calendar').then(r => r.json()); cal.events = r.events; calPaint(); }
   function calPaint() {
@@ -49,10 +49,39 @@
     const ev = cal.events.filter(e => e.day === cal.day).sort((a, b) => a.min - b.min);
     $('#calList', cal.el).innerHTML = ev.map(e => `<div class="card" style="margin-bottom:10px;border-left:4px solid ${e.status === 'live' ? '#16a34a' : e.status === 'missed' ? '#dc2626' : e.status === 'attended' ? '#64748b' : '#2563eb'}"><div class="row"><b>${fmtMin(e.min)} – ${fmtMin(e.min + e.dur)}</b><span class="tag">${esc(e.title)}</span><span class="tag" style="background:${e.status === 'live' ? '#dcfce7' : e.status === 'missed' ? '#fee2e2' : '#e2e8f0'}">${e.status}</span><span class="grow"></span>
       ${e.status === 'live' || (e.status === 'upcoming' && e.day === A.clock.day && Math.abs(A.clock.minute - e.min) < 10) ? `<button data-join="${e.id}">Join</button>` : ''}${e.status === 'missed' ? `<button class="sec sm" data-join="${e.id}">Join late</button>` : ''}</div>
-      <div class="mu" style="margin-top:4px">With: ${e.with.map(w => esc(person(w).name)).join(', ')}</div>
-      ${e.status === 'upcoming' || e.status === 'live' ? `<div class="row" style="margin-top:6px"><button class="sec sm" data-rsvp="${e.id}" data-s="yes">${e.rsvp === 'yes' ? '✔ ' : ''}Accept</button><button class="sec sm" data-rsvp="${e.id}" data-s="no">${e.rsvp === 'no' ? '✔ ' : ''}Decline</button></div>` : ''}</div>`).join('') || '<p class="mu">No meetings.</p>';
+      ${e.user ? userExtra(e) : `<div class="mu" style="margin-top:4px">With: ${e.with.map(w => esc(person(w).name)).join(', ')}</div>`}
+      ${!e.user && (e.status === 'upcoming' || e.status === 'live') ? `<div class="row" style="margin-top:6px"><button class="sec sm" data-rsvp="${e.id}" data-s="yes">${e.rsvp === 'yes' ? '✔ ' : ''}Accept</button><button class="sec sm" data-rsvp="${e.id}" data-s="no">${e.rsvp === 'no' ? '✔ ' : ''}Decline</button></div>` : ''}</div>`).join('') || '<p class="mu">No meetings.</p>';
     $$('[data-join]', cal.el).forEach(b => b.onclick = async () => { const r = await api('POST', '/meeting/start', { eventId: b.dataset.join }); if (!r.ok) toast('Cannot join', r.error); });
+    $$('[data-cancel]', cal.el).forEach(b => b.onclick = async () => { if (await askOk('Cancel this meeting? Invitees will be told.')) { await api('POST', '/calendar/cancel', { id: b.dataset.cancel }); calLoad(); } });
     $$('[data-rsvp]', cal.el).forEach(b => b.onclick = async () => { await api('POST', '/rsvp', { id: b.dataset.rsvp, status: b.dataset.s }); calLoad(); });
   }
-  cal.onEvent = ev => { if (ev.type === 'toast' && /Meeting starting/.test(ev.title)) { A.bump('calendar'); if (A.cur === 'calendar') calLoad(); } if (ev.type === 'meetEnd') setTimeout(() => A.cur === 'calendar' && calLoad(), 800); };
+  const first = id => person(id).name.split(' ')[0].replace('"', '');
+  function userExtra(e) {
+    const chips = e.with.map(w => { const r = e.rsvps && e.rsvps[w]; const bg = r ? (r.st === 'yes' ? '#dcfce7' : r.st === 'no' ? '#fee2e2' : '#fef9c3') : '#e2e8f0'; return `<span class="tag" style="background:${bg}">${esc(first(w))} ${r ? (r.st === 'yes' ? '✔' : r.st === 'no' ? '✖' : '?') : '…'}</span>`; }).join(' ');
+    const why = e.with.filter(w => e.rsvps && e.rsvps[w] && e.rsvps[w].st !== 'yes').map(w => `<div class="mu" style="font-size:12px">${esc(first(w))}: ${esc(e.rsvps[w].text)}</div>`).join('');
+    const ag = (e.agenda && e.agenda.length) ? `<ol style="margin:6px 0 0 18px;padding:0">${e.agenda.map(a => `<li>${esc(a)}</li>`).join('')}</ol>` : '<div class="mu" style="font-size:12px">No agenda.</div>';
+    return `<div style="margin-top:6px">${chips}</div>${why}${ag}${e.status === 'upcoming' ? `<div class="row" style="margin-top:6px"><button class="ghost sm" data-cancel="${e.id}">Cancel meeting</button></div>` : ''}`;
+  }
+  async function schedForm() {
+    const d = await fetch('/api/meeting-types').then(r => r.json()); const now = Math.floor(A.clock.minute);
+    const tm = []; for (let m = Math.max(9 * 60 + 20, Math.ceil((now + 3) / 5) * 5); m <= 18 * 60; m += 5) tm.push(m);
+    const m = modal(`<h3 style="margin-top:0">Schedule a meeting</h3>
+      <label>Type of meeting</label><select id="smT">${d.types.map(t => `<option value="${t.id}">${esc(t.label)} (${t.dur} min)</option>`).join('')}</select><div class="mu" id="smTip" style="font-size:12px;margin-top:3px"></div>
+      <label>Title</label><input id="smN" maxlength="80">
+      <div class="grid2"><div><label>Day</label><select id="smD">${[0, 1, 2, 3, 4].map(i => `<option value="${A.clock.day + i}">Day ${A.clock.day + i}${i === 0 ? ' (today)' : ''}</option>`).join('')}</select></div>
+      <div><label>Start time</label><select id="smM">${tm.map(x => `<option value="${x}">${fmtMin(x)}</option>`).join('')}</select></div></div>
+      <label>Duration (minutes)</label><input id="smU" type="number" min="10" max="180" step="5">
+      <label>Invite teammates</label><div id="smP" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px">${d.people.map(p => `<label style="display:flex;gap:6px;align-items:center;margin:0;color:var(--ink);font-weight:400"><input type="checkbox" style="width:auto" value="${p.id}"> ${esc(p.name)} <span class="mu" style="font-size:11px">${esc(p.role)}</span></label>`).join('')}</div>
+      <label>Agenda (one item per line)</label><textarea id="smA" style="min-height:96px"></textarea>
+      <div class="row" style="margin-top:10px"><span class="mu" id="smE" style="color:var(--red)"></span><span class="grow"></span><button class="sec" id="smX">Cancel</button><button id="smOK">Send invites</button></div>`, true);
+    const fill = () => { const t = d.types.find(x => x.id === $('#smT', m).value); $('#smTip', m).textContent = t.tip; $('#smN', m).value = t.id === 'custom' ? '' : t.label; $('#smU', m).value = t.dur; $('#smA', m).value = t.agenda.join('\n'); $$('#smP input', m).forEach(c => c.checked = t.with.includes(c.value)); };
+    $('#smT', m).onchange = fill; fill();
+    $('#smX', m).onclick = () => m.remove();
+    $('#smOK', m).onclick = async () => {
+      const r = await api('POST', '/calendar/schedule', { type: $('#smT', m).value, title: $('#smN', m).value, day: Number($('#smD', m).value), min: Number($('#smM', m).value), dur: Number($('#smU', m).value), with: $$('#smP input:checked', m).map(c => c.value), agenda: $('#smA', m).value });
+      if (!r.ok) { $('#smE', m).textContent = r.error; return; }
+      m.remove(); toast('Invitations sent', 'Replies will arrive shortly. Check Calendar.'); cal.day = r.meeting.day; calLoad();
+    };
+  }
+  cal.onEvent = ev => { if (ev.type === 'calendar' && A.cur === 'calendar') calLoad(); if (ev.type === 'toast' && /Meeting starting/.test(ev.title)) { A.bump('calendar'); if (A.cur === 'calendar') calLoad(); } if (ev.type === 'meetEnd') setTimeout(() => A.cur === 'calendar' && calLoad(), 800); };
 })();

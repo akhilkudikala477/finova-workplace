@@ -79,3 +79,17 @@ Optional live AI for the bots: copy .env.example to .env and add ANTHROPIC_API_K
 ## Browser-only version
 `browser-build/` compiles the same backend + frontend into static files (no server) - see `dist-ready/`.
 Open `dist-ready/index.html` through any static host. Rebuild: `cd browser-build && npm i && node build.js && node assemble.js`.
+
+## What changed in v2 (chat that really answers)
+- New reply engine (server/brain.js + brain-facts.js): bots understand the question and answer from their role, with the actual business rules.
+- Live answers: build status and next build, ticket status (ask "status of PROJ-131"), your open bugs, sprint board, release date.
+- Follow-ups work ("why?", "explain more"), small talk, call requests, "who is the product owner?", "who should I ask?".
+- Not their area? They say who owns it. Unknown? They ask a clarifying question instead of random tips.
+- Voice calls and huddles use the same engine. Faster typing delay. Fixed: "easy" difficulty no longer makes bots busy.
+
+## What changed in v3 (meetings you run yourself)
+- Calendar > "Schedule meeting": 12 templates from real Scrum practice (standup, planning, refinement, review/demo, retro, bug triage, go/no-go,
+  three amigos, test plan review, 1:1, post-mortem, custom) with realistic agendas and default attendees. Choose any teammates, day, time, duration, agenda.
+- Invitees reply like real people: accept, decline (clash, lunch hour, no agenda, after hours) or tentative. Reminder 5 min before, a nudge if you are late.
+- Join runs the meeting with the people who accepted. Bug triage uses your real open bugs; go/no-go decides from your real severity numbers.
+- Minutes are mailed afterwards. New wiki pages: Scrum ceremonies and timeboxes, bug triage/SLAs, go/no-go gates, post-mortems. Bots can explain all of it.
